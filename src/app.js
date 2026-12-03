@@ -40,6 +40,8 @@ import {
   apiGetPartnerDrafts,
   apiCreatePartnerDraft,
   apiApplyForPartner,
+  apiUploadPartnerFile,
+  apiFetchPartnerUploadBlob,
   apiGetProfessionalProfile,
   apiUpdateProfessionalProfile,
   apiGetProfessionalServices,
@@ -517,6 +519,398 @@ const roleSections = {
   'Product Seller':['Overview','Registration','Marketplace listings','Products','Inventory & stock','Orders & fulfillment','Returns & refunds','Escrow & settlement']
 };
 
+const salonAmenityOptions = [
+  'Parking',
+  'Air Conditioning (AC)',
+  'Waiting Area',
+  'Wi-Fi',
+  'Clean Washroom',
+  'Complimentary Refreshments',
+  'Private Treatment Room',
+  'Wheelchair Accessible',
+  'Sanitised Tools & Linens',
+  'Valet Parking',
+];
+
+function createDefaultSalonRegState(user = null, city = 'Bengaluru') {
+  return {
+    owner_details: {
+      full_name: user?.name || '',
+      mobile: user?.phone || '',
+      email: user?.email || '',
+      govt_id_type: 'Aadhaar',
+      govt_id_proof: [],
+    },
+    business_documents: {
+      ownership_certificate: [],
+      shop_registration: [],
+      gst_certificate: [],
+      gst_number: '',
+    },
+    salon_info: {
+      salon_name: '',
+      audience: 'unisex',
+      logo: null,
+      description: '',
+      complete_address: '',
+      city: city || 'Bengaluru',
+      google_maps_location: '',
+      contact_number: user?.phone || '',
+      working_hours: '10:00 AM - 8:30 PM',
+    },
+    media: {
+      interior_exterior_photos: [],
+      reception_service_photos: [],
+      walkthrough_video: null,
+      walkthrough_video_url: '',
+      hygiene_photos: [],
+    },
+    services_pricing: {
+      services: [
+        { name: '', category: 'Hair', price: '', duration: '45 min', audience: 'unisex' },
+      ],
+      packages_offers_discounts: '',
+      rate_card_files: [],
+    },
+    staff_details: {
+      staff: [
+        { name: '', experience: '', specialization: '', photo: null, certificates: [] },
+      ],
+    },
+    products_equipment: {
+      product_brands: '',
+      equipment_tools: '',
+    },
+    facilities: {
+      amenities: ['Air Conditioning (AC)', 'Waiting Area'],
+      other_amenities: '',
+    },
+    booking_policies: {
+      available_slots: '10:00 AM - 8:00 PM (Hourly slots, Tue-Sun)',
+      cancellation_refund_policy: 'Free rescheduling up to 4 hours before slot; full refund for cancellations 6+ hours prior.',
+      walkin_availability: 'Appointments & walk-ins subject to chair availability',
+    },
+    payment_details: {
+      bank_name: '',
+      account_holder_name: user?.name || '',
+      account_number: '',
+      ifsc_code: '',
+      upi_id: '',
+      bank_proof: [],
+    },
+    uploadingKey: '',
+    submitting: false,
+  };
+}
+
+function ensureSalonRegForm() {
+  if (!state.salonRegForm) {
+    state.salonRegForm = createDefaultSalonRegState(state.user, currentLocationCity());
+  } else if (state.user) {
+    const od = state.salonRegForm.owner_details;
+    if (!od.full_name && state.user.name) od.full_name = state.user.name;
+    if (!od.mobile && state.user.phone) od.mobile = state.user.phone;
+    if (!od.email && state.user.email) od.email = state.user.email;
+  }
+  return state.salonRegForm;
+}
+
+function getSalonRegFilesAt(form, bucket, idx = null) {
+  if (bucket === 'owner_id_proof') return form.owner_details.govt_id_proof;
+  if (bucket === 'ownership_certificate') return form.business_documents.ownership_certificate;
+  if (bucket === 'shop_registration') return form.business_documents.shop_registration;
+  if (bucket === 'gst_certificate') return form.business_documents.gst_certificate;
+  if (bucket === 'salon_logo') return form.salon_info.logo ? [form.salon_info.logo] : [];
+  if (bucket === 'interior_exterior_photos') return form.media.interior_exterior_photos;
+  if (bucket === 'reception_service_photos') return form.media.reception_service_photos;
+  if (bucket === 'hygiene_photos') return form.media.hygiene_photos;
+  if (bucket === 'walkthrough_video') return form.media.walkthrough_video ? [form.media.walkthrough_video] : [];
+  if (bucket === 'service_menu_doc') return form.services_pricing.rate_card_files;
+  if (bucket === 'staff_photo' && idx !== null && form.staff_details.staff[idx]) {
+    const ph = form.staff_details.staff[idx].photo;
+    return ph ? [ph] : [];
+  }
+  if (bucket === 'staff_certificate' && idx !== null && form.staff_details.staff[idx]) {
+    return form.staff_details.staff[idx].certificates;
+  }
+  if (bucket === 'bank_proof') return form.payment_details.bank_proof;
+  return [];
+}
+
+function setSalonRegFilesAt(form, bucket, files, idx = null) {
+  if (bucket === 'owner_id_proof') form.owner_details.govt_id_proof = files;
+  else if (bucket === 'ownership_certificate') form.business_documents.ownership_certificate = files;
+  else if (bucket === 'shop_registration') form.business_documents.shop_registration = files;
+  else if (bucket === 'gst_certificate') form.business_documents.gst_certificate = files;
+  else if (bucket === 'salon_logo') form.salon_info.logo = files[0] || null;
+  else if (bucket === 'interior_exterior_photos') form.media.interior_exterior_photos = files;
+  else if (bucket === 'reception_service_photos') form.media.reception_service_photos = files;
+  else if (bucket === 'hygiene_photos') form.media.hygiene_photos = files;
+  else if (bucket === 'walkthrough_video') form.media.walkthrough_video = files[0] || null;
+  else if (bucket === 'service_menu_doc') form.services_pricing.rate_card_files = files;
+  else if (bucket === 'staff_photo' && idx !== null && form.staff_details.staff[idx]) {
+    form.staff_details.staff[idx].photo = files[0] || null;
+  } else if (bucket === 'staff_certificate' && idx !== null && form.staff_details.staff[idx]) {
+    form.staff_details.staff[idx].certificates = files;
+  } else if (bucket === 'bank_proof') form.payment_details.bank_proof = files;
+}
+
+function formatFileSize(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderUploadedChips(files, bucket, idx = null, readonly = false) {
+  const list = Array.isArray(files) ? files.filter(Boolean) : [];
+  if (!list.length) return '';
+  return '<div class="salon-file-list">' + list.map((f, fIdx) => {
+    const isImg = String(f.content_type || '').startsWith('image/');
+    const extBadge = String(f.filename || '').split('.').pop()?.toUpperCase() || 'FILE';
+    const thumb = isImg && f.url
+      ? '<img src="' + esc(f.url) + '" alt="' + esc(f.filename) + '" class="salon-file-thumb">'
+      : '<span class="salon-file-badge">' + esc(extBadge.slice(0, 5)) + '</span>';
+    return '<div class="salon-file-chip">' +
+      thumb +
+      '<div class="salon-file-meta"><button type="button" class="salon-file-open" data-action="open-partner-upload" data-id="' + esc(f.id) + '" title="Preview or download ' + esc(f.filename) + '">' + esc(f.filename) + '</button><small>' + esc(formatFileSize(f.size_bytes)) + '</small></div>' +
+      (!readonly ? '<button type="button" class="salon-file-remove" data-action="salon-reg-remove-file" data-bucket="' + esc(bucket) + '" data-idx="' + (idx === null ? '' : idx) + '" data-file-idx="' + fIdx + '" aria-label="Remove ' + esc(f.filename) + '">×</button>' : '') +
+    '</div>';
+  }).join('') + '</div>';
+}
+
+function salonUploadControl({ label, bucket, multiple = false, accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp', hint = 'Accepted: PDF, DOC, DOCX, JPG, PNG, WEBP', required = false, idx = null, files = [], uploadingKey = '' }) {
+  const key = idx === null ? bucket : `${bucket}:${idx}`;
+  const isBusy = uploadingKey === key;
+  const inputId = 'salon-up-' + bucket + (idx === null ? '' : '-' + idx);
+  return '<div class="salon-upload-box">' +
+    '<div class="salon-upload-head"><span>' + esc(label) + (required ? ' <em class="req-star">*</em>' : ' <span class="opt-note">(Optional)</span>') + '</span></div>' +
+    '<label class="salon-upload-drop' + (isBusy ? ' is-uploading' : '') + '" for="' + esc(inputId) + '">' +
+      '<input id="' + esc(inputId) + '" class="salon-file-input" type="file" ' + (multiple ? 'multiple ' : '') + 'accept="' + esc(accept) + '" data-upload-bucket="' + esc(bucket) + '" data-upload-idx="' + (idx === null ? '' : idx) + '" data-upload-multiple="' + (multiple ? '1' : '0') + '">' +
+      '<strong>' + (isBusy ? 'Uploading file…' : (multiple ? '+ Upload files (PDF / DOC / JPG)' : (files.length ? 'Replace uploaded file' : '+ Choose file (PDF / DOC / JPG)'))) + '</strong>' +
+      '<small>' + esc(hint) + '</small>' +
+    '</label>' +
+    renderUploadedChips(files, bucket, idx, false) +
+  '</div>';
+}
+
+function renderSalonOwnerRegistrationForm(form) {
+  const f = form;
+  const amenitiesSet = new Set(f.facilities.amenities || []);
+  const sectionHead = (num, title, subtitle, isOptional = false) =>
+    '<div class="salon-sec-head">' +
+      '<div><span class="salon-sec-num">SECTION ' + num + '</span><h4>' + esc(title) + '</h4>' + (subtitle ? '<p>' + esc(subtitle) + '</p>' : '') + '</div>' +
+      '<span class="salon-sec-pill ' + (isOptional ? 'is-optional' : 'is-required') + '">' + (isOptional ? 'OPTIONAL' : 'REQUIRED') + '</span>' +
+    '</div>';
+
+  return '<form id="salon-registration-form" class="salon-reg-form" novalidate>' +
+    '<div class="salon-reg-stepper" aria-label="Registration sections summary">' +
+      ['1. Owner','2. Business Docs (Optional)','3. Salon Info','4. Photos & Video','5. Services & Pricing','6. Staff','7. Products & Tools','8. Facilities','9. Booking Policies','10. Bank & UPI']
+        .map((s, i) => '<span class="salon-step-chip' + (i === 1 ? ' is-optional' : '') + '">' + esc(s) + '</span>').join('') +
+    '</div>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('01', 'Owner Details', 'Primary legal owner contact details and government identity proof.') +
+      '<div class="form-grid">' +
+        '<label>Full name <em class="req-star">*</em><input data-salon-field="owner_details.full_name" required value="' + esc(f.owner_details.full_name) + '" placeholder="e.g. Meera Deshmukh"></label>' +
+        '<label>Mobile number <em class="req-star">*</em><input data-salon-field="owner_details.mobile" required value="' + esc(f.owner_details.mobile) + '" placeholder="+91 98765 43210"></label>' +
+        '<label>Email ID <em class="req-star">*</em><input type="email" data-salon-field="owner_details.email" required value="' + esc(f.owner_details.email) + '" placeholder="owner@yoursalon.com"></label>' +
+        '<label>Government ID type <em class="req-star">*</em><select data-salon-field="owner_details.govt_id_type">' +
+          ['Aadhaar', 'PAN', 'Aadhaar / PAN'].map(t => '<option value="' + esc(t) + '" ' + (f.owner_details.govt_id_type === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') +
+        '</select></label>' +
+        '<div style="grid-column:1/-1">' +
+          salonUploadControl({
+            label: 'Government ID Proof (Aadhaar / PAN)',
+            bucket: 'owner_id_proof',
+            multiple: true,
+            required: true,
+            files: f.owner_details.govt_id_proof,
+            uploadingKey: f.uploadingKey,
+          }) +
+        '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section salon-reg-optional-sec">' +
+      sectionHead('02', 'Business Documents', 'Provide if available now — you may skip this section and submit later.', true) +
+      '<div class="salon-upload-grid">' +
+        salonUploadControl({ label: 'Salon ownership certificate', bucket: 'ownership_certificate', multiple: true, required: false, files: f.business_documents.ownership_certificate, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Shop registration (Gumasta / Municipal)', bucket: 'shop_registration', multiple: true, required: false, files: f.business_documents.shop_registration, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'GST certificate (if applicable)', bucket: 'gst_certificate', multiple: true, required: false, files: f.business_documents.gst_certificate, uploadingKey: f.uploadingKey }) +
+      '</div>' +
+      '<div class="form-grid" style="margin-top:12px">' +
+        '<label style="grid-column:1/-1">GSTIN number <span class="opt-note">(Optional)</span><input data-salon-field="business_documents.gst_number" value="' + esc(f.business_documents.gst_number) + '" placeholder="e.g. 29ABCDE1234F1Z5"></label>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('03', 'Salon Information', 'Brand identity, complete street address, Maps pin, and operating hours.') +
+      '<div class="form-grid">' +
+        '<label>Salon / studio name <em class="req-star">*</em><input data-salon-field="salon_info.salon_name" required value="' + esc(f.salon_info.salon_name) + '" placeholder="e.g. L’Atelier Salon & Spa"></label>' +
+        '<label>Clientele served <em class="req-star">*</em><select data-salon-field="salon_info.audience">' + audienceOptions(f.salon_info.audience) + '</select></label>' +
+        '<label>Reception contact number <em class="req-star">*</em><input data-salon-field="salon_info.contact_number" required value="' + esc(f.salon_info.contact_number) + '" placeholder="+91 80 4123 5678"></label>' +
+        '<label>Working hours <em class="req-star">*</em><input data-salon-field="salon_info.working_hours" required value="' + esc(f.salon_info.working_hours) + '" placeholder="e.g. 10:00 AM - 8:30 PM (Tue-Sun)"></label>' +
+        '<label>City <em class="req-star">*</em><input data-salon-field="salon_info.city" required value="' + esc(f.salon_info.city) + '" placeholder="e.g. Bengaluru"></label>' +
+        '<label>Google Maps link or coordinates <em class="req-star">*</em><input data-salon-field="salon_info.google_maps_location" required value="' + esc(f.salon_info.google_maps_location) + '" placeholder="https://maps.google.com/?q=12.9784,77.6408"></label>' +
+        '<label style="grid-column:1/-1">Complete salon address <em class="req-star">*</em><input data-salon-field="salon_info.complete_address" required value="' + esc(f.salon_info.complete_address) + '" placeholder="Floor, building, street, landmark, neighbourhood, PIN code"></label>' +
+        '<label style="grid-column:1/-1">Salon description <em class="req-star">*</em><textarea data-salon-field="salon_info.description" required rows="3" placeholder="Share your salon atmosphere, heritage, hygiene standards, chairs & signature specialties...">' + esc(f.salon_info.description) + '</textarea></label>' +
+        '<div style="grid-column:1/-1">' +
+          salonUploadControl({ label: 'Salon Logo', bucket: 'salon_logo', multiple: false, required: true, files: f.salon_info.logo ? [f.salon_info.logo] : [], uploadingKey: f.uploadingKey }) +
+        '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('04', 'Salon Photos & Videos', 'Upload real interior/exterior, reception, service area, hygiene photos and a short walkthrough video.') +
+      '<div class="salon-upload-grid">' +
+        salonUploadControl({ label: 'Interior & exterior photos', bucket: 'interior_exterior_photos', multiple: true, required: true, files: f.media.interior_exterior_photos, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Reception & service area photos', bucket: 'reception_service_photos', multiple: true, required: true, files: f.media.reception_service_photos, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Hygiene & cleanliness photos', bucket: 'hygiene_photos', multiple: true, required: true, files: f.media.hygiene_photos, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Short salon walkthrough video', bucket: 'walkthrough_video', multiple: false, accept: '.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm', hint: 'Accepted: MP4, MOV, WEBM (max 25 MB) — or paste link below', required: true, files: f.media.walkthrough_video ? [f.media.walkthrough_video] : [], uploadingKey: f.uploadingKey }) +
+      '</div>' +
+      '<div class="form-grid" style="margin-top:12px">' +
+        '<label style="grid-column:1/-1">Walkthrough video link (optional if video uploaded above)<input data-salon-field="media.walkthrough_video_url" value="' + esc(f.media.walkthrough_video_url) + '" placeholder="https://drive.google.com/... or https://youtube.com/..."></label>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('05', 'Services & Pricing', 'Add your complete service list with upfront prices & durations, plus packages/discounts.') +
+      '<div class="salon-repeat-list">' +
+        f.services_pricing.services.map((sv, idx) =>
+          '<div class="salon-repeat-card">' +
+            '<div class="salon-repeat-head"><strong>Service #' + (idx + 1) + '</strong>' + (f.services_pricing.services.length > 1 ? '<button type="button" class="btn btn-outline btn-sm" data-action="salon-reg-remove-service" data-id="' + idx + '">Remove</button>' : '') + '</div>' +
+            '<div class="salon-mini-grid">' +
+              '<label>Service name <em class="req-star">*</em><input data-salon-service="' + idx + '.name" value="' + esc(sv.name) + '" placeholder="e.g. Keratin Ritual Blowout"></label>' +
+              '<label>Category <em class="req-star">*</em><select data-salon-service="' + idx + '.category">' + ['Hair', 'Skin', 'Nails', 'Makeup', 'Spa', 'Beard'].map(c => '<option value="' + esc(c) + '" ' + (sv.category === c ? 'selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></label>' +
+              '<label>Price (₹) <em class="req-star">*</em><input type="number" min="1" data-salon-service="' + idx + '.price" value="' + esc(sv.price) + '" placeholder="1499"></label>' +
+              '<label>Duration <em class="req-star">*</em><input data-salon-service="' + idx + '.duration" value="' + esc(sv.duration) + '" placeholder="60 min"></label>' +
+              '<label>For <select data-salon-service="' + idx + '.audience">' + audienceOptions(sv.audience) + '</select></label>' +
+            '</div>' +
+          '</div>'
+        ).join('') +
+      '</div>' +
+      '<button type="button" class="btn btn-outline btn-sm" style="margin-top:10px" data-action="salon-reg-add-service">+ Add another service</button>' +
+      '<div class="form-grid" style="margin-top:16px">' +
+        '<label style="grid-column:1/-1">Packages, offers & discounts <em class="req-star">*</em><textarea data-salon-field="services_pricing.packages_offers_discounts" required rows="2" placeholder="e.g. Bridal Glow Combo ₹5,999 (Save 20%); Weekday Happy Hours 15% off Mon-Thu 11am-3pm">' + esc(f.services_pricing.packages_offers_discounts) + '</textarea></label>' +
+        '<div style="grid-column:1/-1">' +
+          salonUploadControl({ label: 'Complete Rate Card / Brochure (PDF / DOC / JPG)', bucket: 'service_menu_doc', multiple: true, required: false, files: f.services_pricing.rate_card_files, uploadingKey: f.uploadingKey }) +
+        '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('06', 'Staff Details', 'Add stylists, therapists & specialists with photographs and optional professional certificates.') +
+      '<div class="salon-repeat-list">' +
+        f.staff_details.staff.map((st, idx) =>
+          '<div class="salon-repeat-card">' +
+            '<div class="salon-repeat-head"><strong>Team Member #' + (idx + 1) + '</strong>' + (f.staff_details.staff.length > 1 ? '<button type="button" class="btn btn-outline btn-sm" data-action="salon-reg-remove-staff" data-id="' + idx + '">Remove</button>' : '') + '</div>' +
+            '<div class="form-grid">' +
+              '<label>Staff full name <em class="req-star">*</em><input data-salon-staff="' + idx + '.name" value="' + esc(st.name) + '" placeholder="e.g. Kabir Sharma"></label>' +
+              '<label>Experience <em class="req-star">*</em><input data-salon-staff="' + idx + '.experience" value="' + esc(st.experience) + '" placeholder="e.g. 6 years"></label>' +
+              '<label style="grid-column:1/-1">Specializations <em class="req-star">*</em><input data-salon-staff="' + idx + '.specialization" value="' + esc(st.specialization) + '" placeholder="e.g. Global colour, Keratin & Botanical Hair Spa"></label>' +
+              salonUploadControl({ label: 'Staff Photograph', bucket: 'staff_photo', idx, multiple: false, required: true, files: st.photo ? [st.photo] : [], uploadingKey: f.uploadingKey }) +
+              salonUploadControl({ label: 'Professional Certificates (if available)', bucket: 'staff_certificate', idx, multiple: true, required: false, files: st.certificates, uploadingKey: f.uploadingKey }) +
+            '</div>' +
+          '</div>'
+        ).join('') +
+      '</div>' +
+      '<button type="button" class="btn btn-outline btn-sm" style="margin-top:10px" data-action="salon-reg-add-staff">+ Add staff member</button>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('07', 'Products & Equipment', 'List the salon-grade beauty brands and styling/treatment tools available.') +
+      '<div class="form-grid">' +
+        '<label>Product brands used <em class="req-star">*</em><textarea data-salon-field="products_equipment.product_brands" required rows="2" placeholder="e.g. Kérastase, Olaplex, Dermalogica, O.P.I, Forest Essentials">' + esc(f.products_equipment.product_brands) + '</textarea></label>' +
+        '<label>Equipment & tools available <em class="req-star">*</em><textarea data-salon-field="products_equipment.equipment_tools" required rows="2" placeholder="e.g. Dyson Supersonic, Hydrafacial unit, UV/autoclave tool sterilizer, steam pods">' + esc(f.products_equipment.equipment_tools) + '</textarea></label>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('08', 'Facilities & Amenities', 'Select all facilities available to visiting guests.') +
+      '<div class="salon-amenity-grid">' +
+        salonAmenityOptions.map(am =>
+          '<button type="button" class="salon-amenity-pill' + (amenitiesSet.has(am) ? ' is-selected' : '') + '" data-action="salon-reg-toggle-amenity" data-id="' + esc(am) + '">' + (amenitiesSet.has(am) ? '✓ ' : '+ ') + esc(am) + '</button>'
+        ).join('') +
+      '</div>' +
+      '<div class="form-grid" style="margin-top:12px">' +
+        '<label style="grid-column:1/-1">Other facilities or accessibility notes <span class="opt-note">(Optional)</span><input data-salon-field="facilities.other_amenities" value="' + esc(f.facilities.other_amenities) + '" placeholder="e.g. Separate Hijab-friendly enclosure, EV charging bay, kids lounge"></label>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('09', 'Booking Policies', 'Define slot windows, cancellation & refund rules, and walk-in rules.') +
+      '<div class="form-grid">' +
+        '<label>Available booking slots <em class="req-star">*</em><input data-salon-field="booking_policies.available_slots" required value="' + esc(f.booking_policies.available_slots) + '" placeholder="e.g. 10:00 AM - 8:00 PM (30-min intervals)"></label>' +
+        '<label>Walk-in availability <em class="req-star">*</em><select data-salon-field="booking_policies.walkin_availability">' +
+          ['Walk-ins welcome', 'Appointments & walk-ins subject to chair availability', 'Strictly by prior appointment only'].map(w => '<option value="' + esc(w) + '" ' + (f.booking_policies.walkin_availability === w ? 'selected' : '') + '>' + esc(w) + '</option>').join('') +
+        '</select></label>' +
+        '<label style="grid-column:1/-1">Cancellation & refund policy <em class="req-star">*</em><textarea data-salon-field="booking_policies.cancellation_refund_policy" required rows="2" placeholder="Describe cancellation cut-off window and refund/reschedule policy...">' + esc(f.booking_policies.cancellation_refund_policy) + '</textarea></label>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('10', 'Payment Details', 'Settlement bank account details for payouts (IFSC validated).') +
+      '<div class="form-grid">' +
+        '<label>Bank name <em class="req-star">*</em><input data-salon-field="payment_details.bank_name" required value="' + esc(f.payment_details.bank_name) + '" placeholder="e.g. HDFC Bank"></label>' +
+        '<label>Account holder name <em class="req-star">*</em><input data-salon-field="payment_details.account_holder_name" required value="' + esc(f.payment_details.account_holder_name) + '" placeholder="As on bank passbook"></label>' +
+        '<label>Bank account number <em class="req-star">*</em><input data-salon-field="payment_details.account_number" required value="' + esc(f.payment_details.account_number) + '" placeholder="e.g. 50100234567890" autocomplete="off"></label>' +
+        '<label>IFSC code <em class="req-star">*</em><input data-salon-field="payment_details.ifsc_code" required maxlength="11" value="' + esc(f.payment_details.ifsc_code) + '" placeholder="e.g. HDFC0001234" style="text-transform:uppercase"></label>' +
+        '<label style="grid-column:1/-1">UPI ID <span class="opt-note">(Optional — if applicable)</span><input data-salon-field="payment_details.upi_id" value="' + esc(f.payment_details.upi_id) + '" placeholder="e.g. salons Studio@okhdfcbank"></label>' +
+        '<div style="grid-column:1/-1">' +
+          salonUploadControl({ label: 'Cancelled Cheque / Bank Passbook Proof', bucket: 'bank_proof', multiple: true, required: false, files: f.payment_details.bank_proof, uploadingKey: f.uploadingKey }) +
+        '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<div class="salon-reg-submit-bar">' +
+      '<button class="btn btn-primary full" type="submit" ' + (f.submitting || f.uploadingKey ? 'disabled' : '') + '>' + (f.submitting ? 'Submitting Salon Application…' : 'Submit Salon Registration Application ' + icon('arrow', 17)) + '</button>' +
+    '</div>' +
+  '</form>';
+}
+
+function renderAdminSalonAppDetail(app) {
+  if (!app || typeof app !== 'object') return '';
+  const filesHtml = (arr, emptyText = 'Not provided') => {
+    const clean = (Array.isArray(arr) ? arr : (arr ? [arr] : [])).filter(Boolean);
+    if (!clean.length) return '<span style="color:var(--muted)">' + esc(emptyText) + '</span>';
+    return '<div class="salon-file-list">' + clean.map(f =>
+      '<button type="button" class="salon-file-chip salon-file-open-btn" data-action="open-partner-upload" data-id="' + esc(f.id) + '">' +
+        (String(f.content_type || '').startsWith('image/') && f.url ? '<img src="' + esc(f.url) + '" alt="' + esc(f.filename) + '" class="salon-file-thumb">' : '<span class="salon-file-badge">' + esc((f.filename || 'DOC').split('.').pop().toUpperCase()) + '</span>') +
+        '<span><strong>' + esc(f.filename) + '</strong><small>' + esc(formatFileSize(f.size_bytes)) + ' · Open ↗</small></span>' +
+      '</button>'
+    ).join('') + '</div>';
+  };
+  const od = app.owner_details || {};
+  const bd = app.business_documents || {};
+  const si = app.salon_info || {};
+  const md = app.media || {};
+  const sp = app.services_pricing || {};
+  const sd = app.staff_details || {};
+  const pe = app.products_equipment || {};
+  const fc = app.facilities || {};
+  const bp = app.booking_policies || {};
+  const pd = app.payment_details || {};
+  const maskedAcc = pd.account_number ? '••••' + String(pd.account_number).slice(-4) : '—';
+
+  return '<div class="admin-salon-review">' +
+    '<div><h5>1. Owner Details</h5><p>' + esc(od.full_name) + ' · ' + esc(od.mobile) + ' · ' + esc(od.email) + ' (' + esc(od.govt_id_type) + ')</p>' + filesHtml(od.govt_id_proof) + '</div>' +
+    '<div><h5>2. Business Documents (Optional)</h5><p>GSTIN: ' + esc(bd.gst_number || 'Not provided') + '</p>' + filesHtml([...(bd.ownership_certificate || []), ...(bd.shop_registration || []), ...(bd.gst_certificate || [])], 'Skipped (optional)') + '</div>' +
+    '<div><h5>3. Salon Information</h5><p><strong>' + esc(si.salon_name) + '</strong> (' + esc(si.audience) + ') · ' + esc(si.city) + '<br>' + esc(si.complete_address) + '<br>Maps: ' + esc(si.google_maps_location) + ' · Phone: ' + esc(si.contact_number) + ' · Hours: ' + esc(si.working_hours) + '</p>' + filesHtml(si.logo) + '</div>' +
+    '<div><h5>4. Salon Photos & Video</h5><p>Interior/Exterior, Reception/Service & Hygiene</p>' + filesHtml([...(md.interior_exterior_photos || []), ...(md.reception_service_photos || []), ...(md.hygiene_photos || []), ...(md.walkthrough_video ? [md.walkthrough_video] : [])]) + (md.walkthrough_video_url ? '<p style="margin-top:6px"><a href="' + esc(md.walkthrough_video_url) + '" target="_blank" rel="noopener">External Video Link ↗</a></p>' : '') + '</div>' +
+    '<div><h5>5. Services & Pricing (' + (sp.services?.length || 0) + ')</h5>' +
+      '<ul>' + (sp.services || []).map(s => '<li>' + esc(s.name) + ' (' + esc(s.category) + ', ' + esc(s.duration) + ') — <strong>' + money(s.price) + '</strong></li>').join('') + '</ul>' +
+      '<p>Offers: ' + esc(sp.packages_offers_discounts) + '</p>' + filesHtml(sp.rate_card_files, 'No separate rate card uploaded') +
+    '</div>' +
+    '<div><h5>6. Staff Details (' + (sd.staff?.length || 0) + ')</h5>' +
+      (sd.staff || []).map(st => '<div style="margin-bottom:8px"><strong>' + esc(st.name) + '</strong> · ' + esc(st.experience) + ' — ' + esc(st.specialization) + filesHtml([...(st.photo ? [st.photo] : []), ...(st.certificates || [])]) + '</div>').join('') +
+    '</div>' +
+    '<div><h5>7. Products & Equipment</h5><p><strong>Brands:</strong> ' + esc(pe.product_brands) + '<br><strong>Tools:</strong> ' + esc(pe.equipment_tools) + '</p></div>' +
+    '<div><h5>8. Facilities</h5><p>' + esc([...(fc.amenities || []), ...(fc.other_amenities ? [fc.other_amenities] : [])].join(', ')) + '</p></div>' +
+    '<div><h5>9. Booking Policies</h5><p><strong>Slots:</strong> ' + esc(bp.available_slots) + '<br><strong>Walk-in:</strong> ' + esc(bp.walkin_availability) + '<br><strong>Policy:</strong> ' + esc(bp.cancellation_refund_policy) + '</p></div>' +
+    '<div><h5>10. Payment Details</h5><p>Bank: ' + esc(pd.bank_name) + ' · Holder: ' + esc(pd.account_holder_name) + ' · Acct: ' + esc(maskedAcc) + ' · IFSC: ' + esc(pd.ifsc_code) + (pd.upi_id ? ' · UPI: ' + esc(pd.upi_id) : '') + '</p>' + filesHtml(pd.bank_proof, 'No bank proof attached') + '</div>' +
+  '</div>';
+}
+
 const defaults = {
   signedIn: false,
   experience: 'home',
@@ -537,6 +931,7 @@ const defaults = {
   notifications:[],
   coupon:'',
   cartVariants:{},
+  salonGalleryIndex: 0,
   partnerProfiles:{},
   partnerDrafts:[],
   availability:['Mon','Tue','Wed','Thu','Fri'],
@@ -1735,6 +2130,50 @@ function salonPage(){
 }
 
 const backButton = (act, label = 'Go back') => '<button type="button" class="back-link" data-action="'+act+'" aria-label="'+esc(label)+'" title="'+esc(label)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></button>';
+
+function getSalonGalleryImages(salon) {
+  const pool = [];
+  const pushImg = url => {
+    const clean = String(url || '').trim();
+    if (clean && !pool.includes(clean)) pool.push(clean);
+  };
+  pushImg(salon?.img);
+  if (Array.isArray(salon?.gallery)) salon.gallery.forEach(pushImg);
+  if (Array.isArray(salon?.photos)) salon.photos.forEach(pushImg);
+  const fallbacks = state.audience === 'men'
+    ? [MEN_SALON_IMG, images.salon2, images.salon3]
+    : [images.salon2, images.salon3, SALON_IMG];
+  for (const fb of fallbacks) {
+    if (pool.length >= 3) break;
+    pushImg(fb);
+  }
+  return pool.length ? pool : [SALON_IMG];
+}
+
+function salonCategoryMeta(category) {
+  const key = String(category || '').trim().toLowerCase();
+  const svgs = {
+    hair: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.1 7.8 19 18"/><path d="M14.5 10.5 19 6"/><path d="M8.1 16.2 12 12.6"/></svg>',
+    skin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="7" rx="6.5" ry="2.5"/><path d="M5.5 7v10c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5V7"/><path d="M5.5 12c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/></svg>',
+    nails: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="6" rx="1"/><path d="M7.5 11.5C7.5 10.1 8.6 9 10 9h4c1.4 0 2.5 1.1 2.5 2.5V19a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-7.5Z"/></svg>',
+    makeup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.7 5.1L19 9.8l-5.3 1.7L12 17l-1.7-5.5L5 9.8l5.3-1.7Z"/><path d="M5 19h14"/></svg>',
+    spa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20c4.5-2.2 7-6 7-10.5-3.2 0-5.6 1.2-7 3.3C10.6 10.7 8.2 9.5 5 9.5 5 14 7.5 17.8 12 20Z"/><path d="M12 13V4"/></svg>',
+    beard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 10c0 5.5 2.7 9.5 6 10.5 3.3-1 6-5 6-10.5-1.6 1.2-3.7 1.8-6 1.8S7.6 11.2 6 10Z"/><path d="M8.5 7.5c1-1.5 2.2-2.2 3.5-2.2s2.5.7 3.5 2.2"/></svg>',
+  };
+  const subtitles = {
+    hair: 'Cut, Color, Styling & More',
+    skin: 'Facials, Cleanup & Treatments',
+    nails: 'Manicure, Pedicure & Nail Art',
+    makeup: 'Bridal, Party & Editorial Looks',
+    spa: 'Massage, Aromatherapy & Rituals',
+    beard: 'Trim, Grooming & Hot Towel',
+  };
+  return {
+    svg: svgs[key] || svgs.makeup,
+    subtitle: subtitles[key] || 'Curated Salon Services',
+  };
+}
+
 function salonDetail(){
   const rawSalon = salons.find(x => String(x.id) === String(state.selectedSalon));
   if (!rawSalon) return '<main class="detail-page">'+backButton('landing','Back to salons')+(state.catalogFeedsLoading.salons?catalogLoadingState('salon details'):state.catalogErrors.salons?catalogUnavailableState('Salon details'):empty('salon','Salon unavailable','This salon is no longer listed.'))+'</main>';
@@ -1745,26 +2184,86 @@ function salonDetail(){
   const hasPrice = s.price != null && Number(s.price) > 0;
   const hasHours = Boolean(s.hours && String(s.hours).trim());
   const bookable = menuServices.length > 0 || categories.length > 0;
-  const servicesSectionHtml = menuServices.length
-    ? menuServices.map(svc => '<div class="service-line"><div><strong>'+esc(svc.name)+'</strong><span>'+esc(svc.duration)+' · '+esc(svc.category)+(svc.audience && svc.audience !== 'unisex' ? ' · '+esc(svc.audience==='men'?'Men':'Women') : ' · Unisex')+(svc.desc ? ' — '+esc(svc.desc) : '')+'</span></div><b>'+money(svc.price)+'</b><button type="button" data-action="book-salon" data-id="'+esc(s.id)+'" data-service-id="'+esc(svc.id)+'">Book</button></div>').join('')
-    : (categories.length ? '<div class="salon-detail-tags">'+categories.map(c=>'<div class="service-line"><div><strong>'+esc(c)+'</strong></div></div>').join('')+'</div>' : '<p>No services listed yet.</p>');
-  return '<main class="detail-page">'+backButton('landing','Back to salons') +
-    '<div class="salon-profile-image">'+image(s.img,s.name+' salon')+'</div>' +
-    '<div class="detail-header"><div><p class="eyebrow">SALON &amp; PARLOUR</p><h1>'+esc(s.name)+'</h1><p>'+icon('pin',17)+esc(s.area)+(s.distanceLabel?' · '+esc(s.distanceLabel):'')+'</p></div></div>' +
-    '<div class="detail-columns"><div>' +
-      (s.about ? '<section class="detail-block"><h2>About</h2><p>'+esc(s.about)+'</p></section>' : '') +
-      '<section class="detail-block"><h2>'+(menuServices.length ? 'Salon menu &amp; pricing' : 'Service categories')+'</h2>'+servicesSectionHtml+'</section>' +
-      (staff.length ? '<section class="detail-block"><h2>Team</h2><div class="staff-row">'+staff.map(p=>'<div>'+(p.img?image(p.img,p.name):'')+'<strong>'+esc(p.name)+'</strong><span>'+esc(p.specialty||'Specialist')+'</span></div>').join('')+'</div></section>' : '') +
-      listingReviewSection('salon',s.id) +
+  const gallery = getSalonGalleryImages(s);
+  const activeIdx = ((Number(state.salonGalleryIndex) || 0) % gallery.length + gallery.length) % gallery.length;
+  const hasRating = s.rating != null && Number(s.rating) > 0;
+  const revCount = Number(s.reviews || 0);
+  const tagIconSvg = '<svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H4v8l9.5 9.5a2 2 0 0 0 2.8 0l5.2-5.2a2 2 0 0 0 0-2.8L12 2Z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>';
+
+  const categoryCardsHtml = categories.length
+    ? '<div class="salon-v2-cat-grid">' + categories.map(c => {
+        const meta = salonCategoryMeta(c);
+        return '<button type="button" class="salon-v2-cat-card" data-action="book-salon" data-id="' + esc(s.id) + '" data-service="' + esc(c) + '">' +
+          '<span class="salon-v2-cat-icon">' + meta.svg + '</span>' +
+          '<div class="salon-v2-cat-copy"><strong>' + esc(c) + '</strong><span>' + esc(meta.subtitle) + '</span></div>' +
+          '<span class="salon-v2-cat-arrow">' + icon('arrow', 16) + '</span>' +
+        '</button>';
+      }).join('') + '</div>'
+    : (!menuServices.length ? '<p>No services listed yet.</p>' : '');
+
+  const menuServicesHtml = menuServices.length
+    ? '<div class="salon-v2-menu-list">' + menuServices.map(svc =>
+        '<div class="service-line"><div><strong>'+esc(svc.name)+'</strong><span>'+esc(svc.duration)+' · '+esc(svc.category)+(svc.audience && svc.audience !== 'unisex' ? ' · '+esc(svc.audience==='men'?'Men':'Women') : ' · Unisex')+(svc.desc ? ' — '+esc(svc.desc) : '')+'</span></div><b>'+money(svc.price)+'</b><button type="button" data-action="book-salon" data-id="'+esc(s.id)+'" data-service-id="'+esc(svc.id)+'">Book</button></div>'
+      ).join('') + '</div>'
+    : '';
+
+  const locationLine = esc(s.area) + (s.distanceLabel ? ' · ' + esc(s.distanceLabel) : '');
+
+  return '<main class="detail-page salon-detail-v2">' +
+    backButton('landing','Back to salons') +
+    '<section class="salon-v2-hero">' +
+      '<div class="salon-v2-hero-info">' +
+        '<p class="eyebrow">SALON &amp; PARLOUR</p>' +
+        '<h1>' + esc(s.name) + '</h1>' +
+        '<div class="salon-v2-meta-row">' +
+          '<span class="salon-v2-loc">' + icon('pin', 16) + locationLine + '</span>' +
+          (hasRating ? '<span class="salon-v2-rating-pill">' + icon('star', 14) + ' <strong>' + Number(s.rating).toFixed(1) + '</strong>' + (revCount ? ' <small>(' + revCount + ' reviews)</small>' : '') + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="salon-v2-carousel">' +
+        '<div class="salon-v2-carousel-frame">' + image(gallery[activeIdx], s.name + ' salon view ' + (activeIdx + 1)) + '</div>' +
+        (gallery.length > 1 ?
+          '<button type="button" class="salon-v2-nav prev" data-action="salon-gallery-prev" aria-label="Previous salon photo">‹</button>' +
+          '<button type="button" class="salon-v2-nav next" data-action="salon-gallery-next" aria-label="Next salon photo">›</button>' +
+          '<div class="salon-v2-dots" role="tablist" aria-label="Salon gallery slides">' +
+            gallery.map((_, idx) => '<button type="button" class="salon-v2-dot' + (idx === activeIdx ? ' active' : '') + '" data-action="salon-gallery-dot" data-id="' + idx + '" aria-label="View slide ' + (idx + 1) + '" aria-selected="' + (idx === activeIdx ? 'true' : 'false') + '"></button>').join('') +
+          '</div>' : '') +
+      '</div>' +
+    '</section>' +
+    '<div class="salon-v2-body">' +
+      '<div class="salon-v2-main">' +
+        (s.about ? '<section class="salon-v2-section"><h2>About</h2><p>' + esc(s.about) + '</p></section>' : '') +
+        '<section class="salon-v2-section">' +
+          '<h2>' + (categories.length ? 'Service Categories' : 'Salon menu &amp; pricing') + '</h2>' +
+          categoryCardsHtml +
+          menuServicesHtml +
+        '</section>' +
+        '<div class="salon-v2-bottom-split' + (staff.length ? ' has-team' : '') + '">' +
+          (staff.length ? '<section class="salon-v2-team-col"><h2>Team</h2><div class="salon-v2-staff-list">' + staff.map(p =>
+            '<div class="salon-v2-staff-item">' +
+              (p.img ? '<img src="' + esc(p.img) + '" alt="' + esc(p.name) + '">' : '<span class="salon-v2-staff-fallback">' + esc((p.name || 'S').charAt(0).toUpperCase()) + '</span>') +
+              '<div><strong>' + esc(p.name) + '</strong><span>' + esc(p.specialty || 'Specialist') + '</span></div>' +
+            '</div>'
+          ).join('') + '</div></section>' : '') +
+          '<div class="salon-v2-reviews-col">' + listingReviewSection('salon', s.id) + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<aside class="salon-v2-visit-card">' +
+        '<p class="eyebrow salon-v2-visit-eyebrow">' + icon('calendar', 14) + ' VISIT DETAILS</p>' +
+        '<h3>' + esc(s.name) + '</h3>' +
+        '<div class="salon-v2-visit-rows">' +
+          '<p>' + icon('pin', 16) + '<span>' + locationLine + '</span></p>' +
+          (hasHours ? '<p>' + icon('clock', 16) + '<span>' + esc(s.hours) + '</span></p>' : '') +
+          (hasPrice ? '<p>' + tagIconSvg + '<span>Services from <strong class="salon-v2-price-pill">' + money(s.price) + '</strong></span></p>' : '') +
+        '</div>' +
+        '<hr class="salon-v2-divider">' +
+        (bookable
+          ? '<p class="detail-aside-note">Select a service, specialist, and preferred time in booking. Preferred times are subject to availability.</p>' +
+            button('Book an Appointment ' + icon('arrow', 18), 'book-salon', 'btn-primary full salon-v2-cta', 'data-id="' + esc(s.id) + '"')
+          : '<p class="detail-aside-note">Online booking is not available for this salon yet.</p>') +
+      '</aside>' +
     '</div>' +
-    '<aside class="detail-aside">' +
-      '<p class="eyebrow">VISIT DETAILS</p>' +
-      '<h3>'+esc(s.name)+'</h3>' +
-      '<p>'+icon('pin',17)+esc(s.area)+(s.distanceLabel?' · '+esc(s.distanceLabel):'')+'</p>' +
-      (hasHours ? '<p>'+icon('clock',17)+esc(s.hours)+'</p>' : '') +
-      (hasPrice ? '<p>Services from <strong>'+money(s.price)+'</strong></p>' : '') +
-      (bookable ? '<p class="detail-aside-note">Select a service, specialist, and preferred time in booking. Preferred times are subject to availability.</p>'+button('Book an appointment '+icon('arrow',18),'book-salon','btn-primary full','data-id="'+esc(s.id)+'"') : '<p class="detail-aside-note">Online booking is not available for this salon yet.</p>') +
-    '</aside></div></main>';
+  '</main>';
 }
 
 function productCard(p){
@@ -2360,6 +2859,8 @@ function partnerPage(){
           '<p style="color:var(--muted);font-size:12px;line-height:1.6">'+esc(pendingDraft.description)+'</p>' +
           '<small style="color:var(--muted)">Submitted on '+new Date(pendingDraft.created_at).toLocaleDateString()+' · Reference #'+pendingDraft.id+'</small>' +
         '</div>' :
+        role === 'Salon Owner' ?
+          renderSalonOwnerRegistrationForm(ensureSalonRegForm()) :
         '<form id="partner-apply-form" class="form-grid" style="margin-top:20px">' +
           '<label>'+regConfig.nameLabel+'<input name="name" required placeholder="'+esc(regConfig.namePlaceholder)+'" value="'+esc(regConfig.nameValue)+'"></label>' +
           '<label>'+regConfig.phoneLabel+'<input name="phone" required placeholder="+91 98765 43210" value="'+esc(state.user?.phone||'')+'"></label>' +
@@ -2946,7 +3447,7 @@ function modal(){
   let inner = '';
   if(state.modal==='admin-view-draft'){
     const draft = (state.adminDrafts || []).find(d => d.id === state.selectedDraftId);
-    inner = draft ? '<div class="modal-head"><p class="eyebrow">PARTNER APPLICATION · #'+esc(draft.id)+'</p><h2>'+esc(draft.name)+'</h2><p>'+esc(draft.role)+' · '+esc(draft.status)+'</p></div><div class="dash-application-detail"><p><strong>Applicant</strong><br>'+esc(draft.applicant_name || '—')+'<br>'+esc(draft.applicant_email || '')+'</p><p><strong>Application details</strong><br>'+esc(draft.description || 'No details provided.')+'</p>'+(draft.rejection_reason?'<p><strong>Rejection reason</strong><br>'+esc(draft.rejection_reason)+'</p>':'')+'</div>'+(draft.status === 'PENDING' ? '<div class="admin-actions"><button class="btn btn-primary" data-action="admin-approve-draft" data-id="'+draft.id+'">Approve application</button><button class="btn btn-outline" data-action="admin-reject-draft" data-id="'+draft.id+'">Reject application</button></div>' : '') : '<p>Application not found.</p>';
+    inner = draft ? '<div class="modal-head"><p class="eyebrow">PARTNER APPLICATION · #'+esc(draft.id)+'</p><h2>'+esc(draft.name)+'</h2><p>'+esc(draft.role)+' · '+esc(draft.status)+'</p></div><div class="dash-application-detail"><p><strong>Applicant</strong><br>'+esc(draft.applicant_name || '—')+'<br>'+esc(draft.applicant_email || '')+'</p>'+(draft.application_data ? renderAdminSalonAppDetail(draft.application_data) : '<p><strong>Application details</strong><br>'+esc(draft.description || 'No details provided.')+'</p>')+(draft.rejection_reason?'<p><strong>Rejection reason</strong><br>'+esc(draft.rejection_reason)+'</p>':'')+'</div>'+(draft.status === 'PENDING' ? '<div class="admin-actions"><button class="btn btn-primary" data-action="admin-approve-draft" data-id="'+draft.id+'">Approve application</button><button class="btn btn-outline" data-action="admin-reject-draft" data-id="'+draft.id+'">Reject application</button></div>' : '') : '<p>Application not found.</p>';
   }
   if(state.modal==='admin-reject-draft'){
     const draft = (state.adminDrafts || []).find(d => d.id === state.selectedDraftId);
@@ -3787,7 +4288,7 @@ async function action(el){
   }
   else if(a==='search-result'){
     state.modal=null;
-    if(el.dataset.type==='Salon'){ state.experience='salon'; state.selectedSalon=id; navigate('salon-detail'); ensureListingReviews('salon',id); }
+    if(el.dataset.type==='Salon'){ state.experience='salon'; state.selectedSalon=id; state.salonGalleryIndex=0; navigate('salon-detail'); ensureListingReviews('salon',id); }
     else if(el.dataset.type==='Product'){ state.experience='shop'; state.selectedProduct=id; state.productVariant=null; state.pdpTab='details'; navigate('product-detail'); ensureProductExtras(id); }
     else { state.experience='home'; state.selectedService=id; navigate('service-detail'); ensureListingReviews('service',id); }
     persist();
@@ -3880,7 +4381,23 @@ async function action(el){
   else if(a==='book-home') openBooking('home',id);
   else if(a==='book-pro') openBooking('home',null,null,professionals.find(p=>String(p.id)===String(id))?.name);
   else if(a==='service-detail'){ state.selectedService=id; navigate('service-detail'); ensureListingReviews('service',id); }
-  else if(a==='salon-detail'){ state.selectedSalon=id; navigate('salon-detail'); ensureListingReviews('salon',id); }
+  else if(a==='salon-detail'){ state.selectedSalon=id; state.salonGalleryIndex=0; navigate('salon-detail'); ensureListingReviews('salon',id); }
+  else if(a==='salon-gallery-prev'){
+    const rawSalon = salons.find(x => String(x.id) === String(state.selectedSalon));
+    const len = getSalonGalleryImages(rawSalon).length;
+    state.salonGalleryIndex = ((Number(state.salonGalleryIndex) || 0) - 1 + len) % len;
+    render();
+  }
+  else if(a==='salon-gallery-next'){
+    const rawSalon = salons.find(x => String(x.id) === String(state.selectedSalon));
+    const len = getSalonGalleryImages(rawSalon).length;
+    state.salonGalleryIndex = ((Number(state.salonGalleryIndex) || 0) + 1) % len;
+    render();
+  }
+  else if(a==='salon-gallery-dot'){
+    state.salonGalleryIndex = Number(id) || 0;
+    render();
+  }
   else if(a==='book-salon'){
     const salonObj = salons.find(x => String(x.id) === String(id));
     const explicitId = el.dataset.serviceId || null;
@@ -4456,6 +4973,59 @@ async function action(el){
   else if(a==='partner-service-edit-cancel'){
     state.editingPartnerService = null;
     render();
+  }
+  else if(a==='salon-reg-add-service'){
+    const form = ensureSalonRegForm();
+    form.services_pricing.services.push({ name: '', category: 'Hair', price: '', duration: '45 min', audience: 'unisex' });
+    render();
+  }
+  else if(a==='salon-reg-remove-service'){
+    const form = ensureSalonRegForm();
+    if (form.services_pricing.services.length > 1) {
+      form.services_pricing.services.splice(Number(id), 1);
+      render();
+    }
+  }
+  else if(a==='salon-reg-add-staff'){
+    const form = ensureSalonRegForm();
+    form.staff_details.staff.push({ name: '', experience: '', specialization: '', photo: null, certificates: [] });
+    render();
+  }
+  else if(a==='salon-reg-remove-staff'){
+    const form = ensureSalonRegForm();
+    if (form.staff_details.staff.length > 1) {
+      form.staff_details.staff.splice(Number(id), 1);
+      render();
+    }
+  }
+  else if(a==='salon-reg-toggle-amenity'){
+    const form = ensureSalonRegForm();
+    const list = form.facilities.amenities || [];
+    const pos = list.indexOf(id);
+    if (pos === -1) list.push(id);
+    else list.splice(pos, 1);
+    form.facilities.amenities = list;
+    render();
+  }
+  else if(a==='salon-reg-remove-file'){
+    const form = ensureSalonRegForm();
+    const bucket = el.dataset.bucket;
+    const idx = el.dataset.idx === '' ? null : Number(el.dataset.idx);
+    const fIdx = Number(el.dataset.fileIdx || 0);
+    const cur = [...getSalonRegFilesAt(form, bucket, idx)];
+    cur.splice(fIdx, 1);
+    setSalonRegFilesAt(form, bucket, cur, idx);
+    render();
+  }
+  else if(a==='open-partner-upload'){
+    try {
+      const { blob } = await apiFetchPartnerUploadBlob(id);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    } catch (err) {
+      toast(err.message || 'Could not open uploaded document');
+    }
   }
   else if(a==='partner-salon-service-delete'){
     if(!confirm('Remove this service from your salon menu?')) return;
@@ -5259,6 +5829,149 @@ document.addEventListener('submit', async e => {
       toast(err.message || 'Could not redeem reward code');
     }
   }
+  else if(f.id === 'salon-registration-form'){
+    const sf = ensureSalonRegForm();
+    const od = sf.owner_details;
+    const si = sf.salon_info;
+    const md = sf.media;
+    const sp = sf.services_pricing;
+    const sd = sf.staff_details;
+    const pe = sf.products_equipment;
+    const fc = sf.facilities;
+    const bp = sf.booking_policies;
+    const pd = sf.payment_details;
+
+    if (!od.full_name.trim() || !od.mobile.trim() || !od.email.trim()) {
+      toast('Section 1: Please complete owner full name, mobile number, and email ID.');
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(od.email.trim())) {
+      toast('Section 1: Please enter a valid owner email ID.');
+      return;
+    }
+    if (!od.govt_id_proof.length) {
+      toast('Section 1: Please upload your Aadhaar or PAN Government ID proof.');
+      return;
+    }
+    if (!si.salon_name.trim() || !si.logo || si.description.trim().length < 10 || !si.complete_address.trim() || !si.city.trim() || !si.google_maps_location.trim() || !si.contact_number.trim() || !si.working_hours.trim()) {
+      toast('Section 3: Please complete all Salon Information fields including logo, address, Maps location, contact, and hours.');
+      return;
+    }
+    if (!md.interior_exterior_photos.length || !md.reception_service_photos.length || !md.hygiene_photos.length) {
+      toast('Section 4: Please upload Interior/Exterior, Reception/Service Area, and Hygiene & Cleanliness photos.');
+      return;
+    }
+    if (!md.walkthrough_video && !md.walkthrough_video_url.trim()) {
+      toast('Section 4: Please upload a short salon walkthrough video or provide a walkthrough video link.');
+      return;
+    }
+    const cleanServices = (sp.services || []).filter(s => s.name.trim() && Number(s.price) > 0 && s.duration.trim());
+    if (!cleanServices.length || cleanServices.length !== (sp.services || []).length) {
+      toast('Section 5: Every service row needs a name, valid price (₹), and duration.');
+      return;
+    }
+    if (!sp.packages_offers_discounts.trim()) {
+      toast('Section 5: Please describe your salon packages, offers & discounts.');
+      return;
+    }
+    const invalidStaff = (sd.staff || []).some(st => !st.name.trim() || !st.experience.trim() || !st.specialization.trim() || !st.photo);
+    if (!(sd.staff || []).length || invalidStaff) {
+      toast('Section 6: Please add at least one staff member with name, experience, specialization, and photograph.');
+      return;
+    }
+    if (!pe.product_brands.trim() || !pe.equipment_tools.trim()) {
+      toast('Section 7: Please list the product brands used and equipment/tools available.');
+      return;
+    }
+    if (!(fc.amenities || []).length && !fc.other_amenities.trim()) {
+      toast('Section 8: Please select at least one salon facility or enter other amenities.');
+      return;
+    }
+    if (!bp.available_slots.trim() || !bp.cancellation_refund_policy.trim() || !bp.walkin_availability.trim()) {
+      toast('Section 9: Please complete booking slots, cancellation & refund policies, and walk-in availability.');
+      return;
+    }
+    const cleanIfsc = pd.ifsc_code.trim().toUpperCase();
+    const cleanAcct = pd.account_number.replace(/\s+/g, '');
+    if (!pd.bank_name.trim() || !pd.account_holder_name.trim() || !/^[A-Za-z0-9]{6,34}$/.test(cleanAcct) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      toast('Section 10: Please enter bank name, account holder name, valid account number, and an 11-character IFSC code (e.g. HDFC0001234).');
+      return;
+    }
+
+    sf.submitting = true;
+    render();
+    try {
+      const avgPrice = cleanServices.reduce((acc, s) => acc + Number(s.price || 0), 0) / cleanServices.length;
+      const payload = {
+        role: 'salon_owner',
+        name: si.salon_name.trim(),
+        phone: si.contact_number.trim(),
+        city: si.city.trim(),
+        price: Math.round(avgPrice || 800),
+        description: si.description.trim(),
+        salon_application: {
+          owner_details: { ...od, full_name: od.full_name.trim(), mobile: od.mobile.trim(), email: od.email.trim() },
+          business_documents: sf.business_documents,
+          salon_info: {
+            ...si,
+            salon_name: si.salon_name.trim(),
+            description: si.description.trim(),
+            complete_address: si.complete_address.trim(),
+            city: si.city.trim(),
+            google_maps_location: si.google_maps_location.trim(),
+            contact_number: si.contact_number.trim(),
+            working_hours: si.working_hours.trim(),
+          },
+          media: { ...md, walkthrough_video_url: md.walkthrough_video_url.trim() },
+          services_pricing: {
+            services: cleanServices.map(s => ({ ...s, name: s.name.trim(), price: Number(s.price), duration: s.duration.trim() })),
+            packages_offers_discounts: sp.packages_offers_discounts.trim(),
+            rate_card_files: sp.rate_card_files || [],
+          },
+          staff_details: {
+            staff: sd.staff.map(st => ({
+              name: st.name.trim(),
+              experience: st.experience.trim(),
+              specialization: st.specialization.trim(),
+              photo: st.photo,
+              certificates: st.certificates || [],
+            })),
+          },
+          products_equipment: {
+            product_brands: pe.product_brands.trim(),
+            equipment_tools: pe.equipment_tools.trim(),
+          },
+          facilities: {
+            amenities: fc.amenities || [],
+            other_amenities: (fc.other_amenities || '').trim(),
+          },
+          booking_policies: {
+            available_slots: bp.available_slots.trim(),
+            cancellation_refund_policy: bp.cancellation_refund_policy.trim(),
+            walkin_availability: bp.walkin_availability.trim(),
+          },
+          payment_details: {
+            bank_name: pd.bank_name.trim(),
+            account_holder_name: pd.account_holder_name.trim(),
+            account_number: cleanAcct,
+            ifsc_code: cleanIfsc,
+            upi_id: (pd.upi_id || '').trim(),
+            bank_proof: pd.bank_proof || [],
+          },
+        },
+      };
+      const res = await apiApplyForPartner(payload);
+      if (!state.partnerDrafts) state.partnerDrafts = [];
+      state.partnerDrafts.unshift(res);
+      state.salonRegForm = null;
+      toast('Salon registration submitted for review!');
+      await loadPartnerData();
+    } catch (err) {
+      sf.submitting = false;
+      render();
+      toast(err.message || 'Failed to submit salon registration');
+    }
+  }
   else if(f.id === 'partner-apply-form'){
     try {
       const docs = String(d.get('documents')||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -5514,6 +6227,28 @@ document.addEventListener('focusout', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.dataset.salonField) {
+    const form = ensureSalonRegForm();
+    const [sec, key] = e.target.dataset.salonField.split('.');
+    if (form[sec] && key) {
+      form[sec][key] = key === 'ifsc_code' ? e.target.value.toUpperCase() : e.target.value;
+    }
+    return;
+  }
+  if (e.target.dataset.salonService) {
+    const form = ensureSalonRegForm();
+    const [idxStr, key] = e.target.dataset.salonService.split('.');
+    const row = form.services_pricing.services[Number(idxStr)];
+    if (row && key) row[key] = e.target.value;
+    return;
+  }
+  if (e.target.dataset.salonStaff) {
+    const form = ensureSalonRegForm();
+    const [idxStr, key] = e.target.dataset.salonStaff.split('.');
+    const row = form.staff_details.staff[Number(idxStr)];
+    if (row && key) row[key] = e.target.value;
+    return;
+  }
   if(e.target.id === 'location-search-input'){
     clearTimeout(locationSearchTimer);
     locationLookupSeq++;
@@ -5595,6 +6330,48 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.dataset.salonField || e.target.dataset.salonService || e.target.dataset.salonStaff) {
+    const form = ensureSalonRegForm();
+    if (e.target.dataset.salonField) {
+      const [sec, key] = e.target.dataset.salonField.split('.');
+      if (form[sec] && key) form[sec][key] = e.target.value;
+    } else if (e.target.dataset.salonService) {
+      const [idxStr, key] = e.target.dataset.salonService.split('.');
+      const row = form.services_pricing.services[Number(idxStr)];
+      if (row && key) row[key] = e.target.value;
+    } else if (e.target.dataset.salonStaff) {
+      const [idxStr, key] = e.target.dataset.salonStaff.split('.');
+      const row = form.staff_details.staff[Number(idxStr)];
+      if (row && key) row[key] = e.target.value;
+    }
+    return;
+  }
+  if (e.target.classList.contains('salon-file-input')) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const bucket = e.target.dataset.uploadBucket;
+    const idx = e.target.dataset.uploadIdx === '' ? null : Number(e.target.dataset.uploadIdx);
+    const multiple = e.target.dataset.uploadMultiple === '1';
+    const form = ensureSalonRegForm();
+    form.uploadingKey = idx === null ? bucket : `${bucket}:${idx}`;
+    render();
+    try {
+      const uploaded = [];
+      for (const file of files) {
+        const res = await apiUploadPartnerFile(file, bucket);
+        uploaded.push(res);
+      }
+      const existing = multiple ? [...getSalonRegFilesAt(form, bucket, idx)] : [];
+      setSalonRegFilesAt(form, bucket, multiple ? [...existing, ...uploaded] : [uploaded[0]], idx);
+      toast(`Uploaded ${uploaded.length} file${uploaded.length > 1 ? 's' : ''}`);
+    } catch (err) {
+      toast(err.message || 'File upload failed');
+    } finally {
+      form.uploadingKey = '';
+      render();
+    }
+    return;
+  }
   if(e.target.dataset.filterExp && e.target.dataset.filterField && e.target.dataset.filterField !== 'minPrice' && e.target.dataset.filterField !== 'maxPrice'){
     const exp = e.target.dataset.filterExp;
     const mode = e.target.dataset.filterMode;

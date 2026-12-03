@@ -340,6 +340,71 @@ export async function apiApplyForPartner(payload) {
   });
 }
 
+export async function apiUploadPartnerFile(file, category = 'document') {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('category', category);
+
+  const runUpload = async (retry = false) => {
+    const headers = {};
+    const token = tokenStorage.get();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch(`${API_BASE}/partners/uploads`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+
+    if (res.status === 401 && !retry) {
+      const refreshToken = tokenStorage.getRefresh();
+      if (refreshToken) {
+        const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (refreshRes.ok) {
+          const refreshData = await refreshRes.json();
+          tokenStorage.set(refreshData.access_token);
+          tokenStorage.setRefresh(refreshData.refresh_token);
+          return await runUpload(true);
+        }
+      }
+    }
+
+    if (!res.ok) {
+      let errMsg = `Upload failed (HTTP ${res.status})`;
+      try {
+        const errData = await res.json();
+        if (typeof errData.detail === 'string') errMsg = errData.detail;
+      } catch {}
+      throw new Error(errMsg);
+    }
+    return await res.json();
+  };
+
+  return await runUpload(false);
+}
+
+export async function apiFetchPartnerUploadBlob(uploadId) {
+  const headers = {};
+  const token = tokenStorage.get();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}/partners/uploads/${encodeURIComponent(uploadId)}`, { headers });
+  if (!res.ok) {
+    let errMsg = `Could not open file (HTTP ${res.status})`;
+    try {
+      const errData = await res.json();
+      if (typeof errData.detail === 'string') errMsg = errData.detail;
+    } catch {}
+    throw new Error(errMsg);
+  }
+  const blob = await res.blob();
+  const contentType = res.headers.get('Content-Type') || blob.type || 'application/octet-stream';
+  return { blob, contentType };
+}
+
 export async function apiGetProfessionalProfile() {
   return await apiRequest('/partners/professional/profile');
 }

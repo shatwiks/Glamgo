@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Table, CheckConstraint
+    Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Table, CheckConstraint, LargeBinary
 )
 from sqlalchemy.orm import relationship
 from backend.app.core.database import Base
@@ -175,6 +175,7 @@ class PartnerDraft(Base):
     name = Column(String(255), nullable=False)
     price = Column(Float, nullable=False)
     description = Column(Text, nullable=False)
+    application_data_json = Column(Text, nullable=True)
     status = Column(String(50), default="PENDING", nullable=False, index=True)  # PENDING, APPROVED, REJECTED
     reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
@@ -183,3 +184,17 @@ class PartnerDraft(Base):
 
     user = relationship("User", back_populates="drafts", foreign_keys=[user_id])
     reviewer = relationship("User", foreign_keys=[reviewed_by])
+
+
+class PartnerUpload(Base):
+    __tablename__ = "partner_uploads"
+
+    id = Column(String(40), primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category = Column(String(60), nullable=False, index=True)
+    filename = Column(String(255), nullable=False)
+    content_type = Column(String(120), nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    is_public = Column(Boolean, default=False, nullable=False)
+    data = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

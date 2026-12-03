@@ -28,6 +28,7 @@ class PartnerDraftModerationResponse(BaseModel):
     name: str
     price: float
     description: str
+    application_data: Optional[Dict[str, Any]] = None
     status: str
     reviewed_by: Optional[int] = None
     reviewed_at: Optional[datetime] = None

@@ -4,6 +4,44 @@
 
 ---
 
+## Prompt Entry — `2026-12-03`: Redesign Salon Detail Page Layout (Preserve Colors & Fonts)
+
+**Objective & Timestamp:** Redesign `salonDetail()` (`2026-12-03T18:55+05:30`) to match the asymmetric hero + rounded photo carousel, rating pill, 3-column Service Categories cards with icons/subtitles, split Team + Customer Reviews row, and sticky `VISIT DETAILS` card with pill CTA — while preserving GlamGo's exact existing background palette and Serif/Sans fonts. Changes kept local until explicit push approval.
+
+### Modified Files
+- `branch-release-54ba3db/src/app.js`: Added `salonGalleryIndex`, `getSalonGalleryImages()`, `salonCategoryMeta()`, carousel navigation handlers (`salon-gallery-prev`, `salon-gallery-next`, `salon-gallery-dot`), and updated `salonDetail()`.
+- `branch-release-54ba3db/styles.css`: Added scoped `.salon-detail-v2` and `.salon-v2-*` responsive grid and card styles using existing palette and typography CSS variables.
+
+### Verification Results
+- `npm run build`: **Succeeded** (`vite v7.3.7`, `15 modules transformed`, `2.61s`).
+- `node --test tests/*.test.mjs`: **7 passed, 0 failed** (`267.23ms`).
+
+---
+
+## Prompt Entry — `2026-12-03`: 10-Section Salon Owner Registration & Persistent Multi-Format File Uploads
+
+**Objective & Timestamp:** Require salon owners applying to list their salon on GlamGo (`2026-12-03T18:48+05:30`) to provide all 10 structured onboarding sections (with **Section 2: Business Documents** kept strictly optional), supporting `PDF`, `DOC`, `DOCX`, `JPG`, `JPEG`, `PNG`, `WEBP` (and `MP4`, `MOV`, `WEBM` walkthrough videos) uploads, admin moderation preview, and automatic salon/menu/staff hydration on approval. Changes kept local until explicit push approval.
+
+### Modified & Created Files
+- `branch-release-54ba3db/backend/app/models/catalog.py`: Added `PartnerDraft.application_data_json` and `PartnerUpload` binary storage model with `is_public` access control flag.
+- `branch-release-54ba3db/backend/app/core/database.py`: Added idempotent `partner_drafts.application_data_json` column migration and `partner_uploads` table creation across SQLite and PostgreSQL.
+- `branch-release-54ba3db/backend/app/schemas/partner.py`: Added `UploadedFileRef`, 10 structured salon section Pydantic schemas (with `SalonBusinessDocuments` strictly optional and IFSC/email/account validation), `SalonRegistrationPayload`, `salon_application` on `PartnerApplicationCreate`, and `application_data` on `PartnerDraftResponse`.
+- `branch-release-54ba3db/backend/app/schemas/admin.py`: Added `application_data` to `PartnerDraftModerationResponse`.
+- `branch-release-54ba3db/backend/app/api/v1/partners.py`: Added `POST /api/v1/partners/uploads` (strict extension allowlists `PDF/DOC/DOCX/JPG/PNG/WEBP` & `MP4/MOV/WEBM`, size limits, ownership), `GET /api/v1/partners/uploads/{upload_id}` (owner/admin gate on private KYC docs, `X-Content-Type-Options: nosniff`), and strict `salon_application` + upload-ownership enforcement in `POST /api/v1/partners/apply`.
+- `branch-release-54ba3db/backend/app/api/v1/admin.py`: Returned `application_data` in admin partner draft endpoints and hydrated `Salon`, `Service` menu rows, and `SalonStaff` rows from approved salon applications.
+- `branch-release-54ba3db/src/api.js`: Added `apiUploadPartnerFile()` (FormData + Bearer refresh retry) and `apiFetchPartnerUploadBlob()`.
+- `branch-release-54ba3db/vercel.json`: Added `media-src 'self' https: blob:;` to CSP for walkthrough video playback.
+- `branch-release-54ba3db/src/app.js`: Added state-backed 10-section **Salon Owner Registration** form (`renderSalonOwnerRegistrationForm`, Section 2 clearly marked `OPTIONAL`), repeatable service/staff builders, multi-format upload chips with preview/remove, client-side validation, and structured 10-section Admin review detail modal.
+- `branch-release-54ba3db/styles.css`: Added responsive luxury styling for `.salon-reg-*` sections, dropzones, file chips, amenity pills, and `.admin-salon-review`.
+- `branch-release-54ba3db/backend/tests/test_salon_registration.py` (new): Added tests for upload allowlists & private/public access control, mandatory section enforcement, optional Section 2 submission, spoofed-upload rejection, and admin approval hydration.
+
+### Verification Results
+- `pytest backend/tests/test_salon_registration.py backend/tests/test_partner_custom_services.py -v`: **5 passed** (`8.18s`).
+- `npm run build`: **Succeeded** (`vite v7.3.7`, `15 modules transformed`, `4.75s`).
+- `node --test tests/*.test.mjs`: **7 passed, 0 failed** (`342.36ms`).
+
+---
+
 ## Prompt Entry — `2026-11-26`: Restrict Free-Tier Failover to 500-RPD Flash Lite Models (`3.1` → `3.5`)
 
 **Objective & Timestamp:** Restrict the automatic Gemini model failover list (`2026-11-26T09:40+05:30`) exclusively to the two high-quota free-tier Flash Lite models (`gemini-3.1-flash-lite` → `gemini-3.5-flash-lite`, 500 RPD each), removing the 20-RPD `gemini-3-flash-preview` and `gemini-3.8-flash` models. Keep changes local until explicit push approval.

@@ -73,6 +73,26 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
     }
 
     migrations["products"] = [("audience", "VARCHAR(20) NOT NULL DEFAULT 'unisex'")]
+    migrations["partner_drafts"] = [("application_data_json", "TEXT")]
+
+    blob_type = "BYTEA" if dialect_name == "postgresql" else "BLOB"
+    create_table_stmts: List[str] = []
+    if "partner_uploads" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS partner_uploads (
+                id VARCHAR(40) PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                category VARCHAR(60) NOT NULL,
+                filename VARCHAR(255) NOT NULL,
+                content_type VARCHAR(120) NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                is_public BOOLEAN NOT NULL DEFAULT FALSE,
+                data {blob_type} NOT NULL,
+                created_at {dt_type} NOT NULL
+            )
+            """
+        )
 
     pending = []
     for table_name, columns in migrations.items():
@@ -89,11 +109,14 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
         for t in audience_tables
     ]
 
-    if not pending and not normalize_stmts:
+    if not pending and not normalize_stmts and not create_table_stmts:
         return []
 
     added: List[str] = []
     if isinstance(target_engine, Connection):
+        for ddl in create_table_stmts:
+            target_engine.execute(text(ddl))
+            added.append("partner_uploads")
         for table_name, col_name, ddl in pending:
             target_engine.execute(text(ddl))
             added.append(f"{table_name}.{col_name}")
@@ -101,6 +124,9 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
             target_engine.execute(text(sql))
     else:
         with target_engine.begin() as conn:
+            for ddl in create_table_stmts:
+                conn.execute(text(ddl))
+                added.append("partner_uploads")
             for table_name, col_name, ddl in pending:
                 conn.execute(text(ddl))
                 added.append(f"{table_name}.{col_name}")

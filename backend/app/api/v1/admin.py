@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from sqlalchemy import func
 from backend.app.core.database import get_db
 from backend.app.api.deps import require_admin
 from backend.app.models.user import User, UserRole, Notification
-from backend.app.models.catalog import Service, Salon, Product, ProfessionalProfile, PartnerDraft
+from backend.app.models.catalog import Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
 from backend.app.models.booking import Booking, BookingStatus
 from backend.app.models.order import Order, OrderStatus
 from backend.app.models.admin import AdminAuditLog
@@ -222,6 +223,30 @@ def update_user_role(
     return user
 
 
+def _parse_draft_app_data(draft: PartnerDraft) -> Optional[dict]:
+    raw = getattr(draft, "application_data_json", None)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _pick_image_url(app_data: dict) -> str:
+    s_info = app_data.get("salon_info") or {}
+    logo = s_info.get("logo") or {}
+    if isinstance(logo, dict) and str(logo.get("content_type") or "").startswith("image/") and logo.get("url"):
+        return str(logo["url"])
+    media = app_data.get("media") or {}
+    for bucket in ("interior_exterior_photos", "reception_service_photos", "hygiene_photos"):
+        for item in (media.get(bucket) or []):
+            if isinstance(item, dict) and str(item.get("content_type") or "").startswith("image/") and item.get("url"):
+                return str(item["url"])
+    return "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&auto=format&fit=crop&q=80"
+
+
 @router.get("/partners/drafts", response_model=List[PartnerDraftModerationResponse])
 def get_admin_partner_drafts(
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -246,6 +271,7 @@ def get_admin_partner_drafts(
             name=d.name,
             price=d.price,
             description=d.description,
+            application_data=_parse_draft_app_data(d),
             status=d.status,
             reviewed_by=d.reviewed_by,
             reviewed_at=d.reviewed_at,
@@ -335,27 +361,105 @@ def approve_partner_draft(
                     workspace_label = "Salon Owner Hub"
                     existing_salon = db.query(Salon).filter(Salon.owner_id == user.id).first()
                     if not existing_salon:
-                        desc_low = (draft.description or "").lower()
-                        parsed_cats = [c for c in ("Hair", "Skin", "Nails", "Makeup", "Spa", "Beard") if c.lower() in desc_low]
-                        salon = Salon(
-                            id=f"sal-{secrets.token_hex(3)}",
-                            owner_id=user.id,
-                            name=draft.name,
-                            city=parsed_city,
-                            area=parsed_area,
-                            lat=city_lat,
-                            lng=city_lng,
-                            distance="1.0 km away",
-                            price=float(draft.price or 800.0),
-                            rating=4.9,
-                            reviews=1,
-                            img="https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&auto=format&fit=crop&q=80",
-                            tag="New Partner",
-                            services_list=",".join(parsed_cats) if parsed_cats else "Hair,Skin,Nails",
-                            hours="10:00 AM - 8:00 PM",
-                            about=draft.description,
-                        )
-                        db.add(salon)
+                        app_data = _parse_draft_app_data(draft)
+                        if app_data:
+                            s_info = app_data.get("salon_info") or {}
+                            svc_cfg = app_data.get("services_pricing") or {}
+                            staff_cfg = app_data.get("staff_details") or {}
+                            raw_city = (s_info.get("city") or "").strip()
+                            s_city, s_default_area, s_lat, s_lng = _parse_partner_city_coords(
+                                f"City: {raw_city}" if raw_city else draft.description
+                            )
+                            s_area = (s_info.get("complete_address") or s_default_area).strip()[:255]
+                            s_img = _pick_image_url(app_data)
+                            app_services = svc_cfg.get("services") or []
+                            cat_list: List[str] = []
+                            seen_cats = set()
+                            for sv in app_services:
+                                c = str(sv.get("category") or "").strip()
+                                if c and c.lower() not in seen_cats:
+                                    seen_cats.add(c.lower())
+                                    cat_list.append(c)
+                            salon = Salon(
+                                id=f"sal-{secrets.token_hex(3)}",
+                                owner_id=user.id,
+                                audience=s_info.get("audience") or "unisex",
+                                name=(s_info.get("salon_name") or draft.name).strip(),
+                                city=s_city,
+                                area=s_area,
+                                lat=s_lat,
+                                lng=s_lng,
+                                distance="1.0 km away",
+                                price=float(draft.price or 800.0),
+                                rating=4.9,
+                                reviews=1,
+                                img=s_img,
+                                tag="New Partner",
+                                services_list=",".join(cat_list) if cat_list else "Hair,Skin,Nails",
+                                hours=(s_info.get("working_hours") or "10:00 AM - 8:00 PM").strip(),
+                                about=(s_info.get("description") or draft.description).strip(),
+                            )
+                            db.add(salon)
+                            db.flush()
+
+                            for sv in app_services:
+                                sv_name = str(sv.get("name") or "").strip()
+                                if not sv_name:
+                                    continue
+                                db.add(Service(
+                                    id=f"svc-{salon.id}-{secrets.token_hex(3)}",
+                                    name=sv_name,
+                                    category=str(sv.get("category") or "Hair").strip(),
+                                    price=float(sv.get("price") or draft.price or 800.0),
+                                    duration=str(sv.get("duration") or "45 min").strip(),
+                                    audience=sv.get("audience") or (s_info.get("audience") or "unisex"),
+                                    img=s_img,
+                                    desc=f"{sv_name} at {salon.name} ({salon.city}).",
+                                    service_cities=s_city,
+                                    salon_id=salon.id,
+                                    is_active=True,
+                                ))
+
+                            for st in (staff_cfg.get("staff") or []):
+                                st_name = str(st.get("name") or "").strip()
+                                if not st_name:
+                                    continue
+                                st_spec = str(st.get("specialization") or "Stylist").strip()
+                                st_exp = str(st.get("experience") or "").strip()
+                                st_photo = st.get("photo") or {}
+                                st_img = (
+                                    str(st_photo.get("url"))
+                                    if isinstance(st_photo, dict) and str(st_photo.get("content_type") or "").startswith("image/") and st_photo.get("url")
+                                    else None
+                                )
+                                db.add(SalonStaff(
+                                    salon_id=salon.id,
+                                    name=st_name,
+                                    specialty=f"{st_spec} ({st_exp})" if st_exp else st_spec,
+                                    img=st_img,
+                                ))
+                        else:
+                            desc_low = (draft.description or "").lower()
+                            parsed_cats = [c for c in ("Hair", "Skin", "Nails", "Makeup", "Spa", "Beard") if c.lower() in desc_low]
+                            salon = Salon(
+                                id=f"sal-{secrets.token_hex(3)}",
+                                owner_id=user.id,
+                                name=draft.name,
+                                city=parsed_city,
+                                area=parsed_area,
+                                lat=city_lat,
+                                lng=city_lng,
+                                distance="1.0 km away",
+                                price=float(draft.price or 800.0),
+                                rating=4.9,
+                                reviews=1,
+                                img="https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&auto=format&fit=crop&q=80",
+                                tag="New Partner",
+                                services_list=",".join(parsed_cats) if parsed_cats else "Hair,Skin,Nails",
+                                hours="10:00 AM - 8:00 PM",
+                                about=draft.description,
+                            )
+                            db.add(salon)
                 elif "seller" in role_lower:
                     if user.role != UserRole.ADMIN:
                         user.role = UserRole.SELLER
@@ -398,6 +502,7 @@ def approve_partner_draft(
         name=draft.name,
         price=draft.price,
         description=draft.description,
+        application_data=_parse_draft_app_data(draft),
         status=draft.status,
         reviewed_by=draft.reviewed_by,
         reviewed_at=draft.reviewed_at,
@@ -474,6 +579,7 @@ def reject_partner_draft(
         name=draft.name,
         price=draft.price,
         description=draft.description,
+        application_data=_parse_draft_app_data(draft),
         status=draft.status,
         reviewed_by=draft.reviewed_by,
         reviewed_at=draft.reviewed_at,

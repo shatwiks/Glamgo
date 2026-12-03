@@ -1,15 +1,18 @@
+import os
+import re
 import time
 import json
 import secrets
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import or_
 
 from backend.app.core.database import get_db
 from backend.app.api.deps import (
     get_current_user,
+    get_optional_current_user,
     require_professional,
     require_salon_owner,
     require_seller,
@@ -18,7 +21,7 @@ from backend.app.api.deps import (
 from backend.app.models.user import User, UserRole, BookingStatus, OrderStatus, Notification
 from backend.app.models.catalog import (
     Service, Salon, SalonStaff, Product, ProductVariant,
-    ProfessionalProfile, Availability, PartnerDraft
+    ProfessionalProfile, Availability, PartnerDraft, PartnerUpload
 )
 from backend.app.models.booking import Booking
 from backend.app.models.order import Order, OrderItem
@@ -59,6 +62,83 @@ from backend.app.schemas.partner import (
 )
 
 router = APIRouter()
+
+DOC_IMAGE_EXTENSIONS = {".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png", ".webp"}
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".webm"}
+INLINE_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov", ".webm"}
+EXT_TO_MIME = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
+PUBLIC_UPLOAD_CATEGORIES = {
+    "salon_logo",
+    "interior_exterior_photos",
+    "reception_service_photos",
+    "hygiene_photos",
+    "walkthrough_video",
+    "staff_photo",
+    "service_menu_doc",
+}
+MAX_DOC_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_BYTES = 25 * 1024 * 1024
+
+
+def _serialize_partner_draft(draft: PartnerDraft) -> dict:
+    app_data = None
+    if getattr(draft, "application_data_json", None):
+        try:
+            app_data = json.loads(draft.application_data_json)
+        except Exception:
+            app_data = None
+    return {
+        "id": draft.id,
+        "role": draft.role,
+        "name": draft.name,
+        "price": draft.price,
+        "description": draft.description,
+        "application_data": app_data,
+        "status": draft.status,
+        "created_at": draft.created_at,
+    }
+
+
+def _collect_salon_upload_ids(salon_app) -> List[str]:
+    ids: List[str] = []
+    for ref in (salon_app.owner_details.govt_id_proof or []):
+        ids.append(ref.id)
+    if salon_app.business_documents:
+        for ref in (
+            list(salon_app.business_documents.ownership_certificate or [])
+            + list(salon_app.business_documents.shop_registration or [])
+            + list(salon_app.business_documents.gst_certificate or [])
+        ):
+            ids.append(ref.id)
+    ids.append(salon_app.salon_info.logo.id)
+    for ref in (
+        list(salon_app.media.interior_exterior_photos or [])
+        + list(salon_app.media.reception_service_photos or [])
+        + list(salon_app.media.hygiene_photos or [])
+    ):
+        ids.append(ref.id)
+    if salon_app.media.walkthrough_video is not None:
+        ids.append(salon_app.media.walkthrough_video.id)
+    for ref in (salon_app.services_pricing.rate_card_files or []):
+        ids.append(ref.id)
+    for st in (salon_app.staff_details.staff or []):
+        ids.append(st.photo.id)
+        for cert in (st.certificates or []):
+            ids.append(cert.id)
+    for ref in (salon_app.payment_details.bank_proof or []):
+        ids.append(ref.id)
+    return list(dict.fromkeys([x for x in ids if x]))
 
 
 # ---------------------------------------------------------------------------
@@ -282,6 +362,103 @@ def get_partner_overview(
         }
 
 
+@router.post("/uploads")
+async def upload_partner_file(
+    file: UploadFile = File(...),
+    category: str = Form("document"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    raw_name = os.path.basename((file.filename or "upload").strip()) or "upload"
+    clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name)[:180] or "upload"
+    ext = os.path.splitext(clean_name)[1].lower()
+    cat = re.sub(r"[^a-z0-9_]+", "_", (category or "document").strip().lower())[:60] or "document"
+
+    is_video_cat = cat == "walkthrough_video"
+    allowed_exts = VIDEO_EXTENSIONS if is_video_cat else DOC_IMAGE_EXTENSIONS
+    if ext not in allowed_exts:
+        expected = "MP4, MOV, or WEBM video" if is_video_cat else "PDF, DOC, DOCX, JPG, JPEG, PNG, or WEBP file"
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type '{ext or 'unknown'}' for {cat}. Please upload a {expected}.",
+        )
+
+    content = await file.read()
+    size_bytes = len(content)
+    if size_bytes == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
+
+    max_bytes = MAX_VIDEO_BYTES if is_video_cat else MAX_DOC_IMAGE_BYTES
+    if size_bytes > max_bytes:
+        limit_mb = max_bytes // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File exceeds the {limit_mb} MB limit for {cat}.",
+        )
+
+    mime_type = EXT_TO_MIME.get(ext) or (file.content_type or "application/octet-stream")
+    upload_id = f"up_{secrets.token_hex(8)}"
+    is_public = cat in PUBLIC_UPLOAD_CATEGORIES
+
+    row = PartnerUpload(
+        id=upload_id,
+        user_id=user.id,
+        category=cat,
+        filename=clean_name,
+        content_type=mime_type,
+        size_bytes=size_bytes,
+        is_public=is_public,
+        data=content,
+    )
+    db.add(row)
+    db.commit()
+
+    return {
+        "id": row.id,
+        "category": row.category,
+        "filename": row.filename,
+        "content_type": row.content_type,
+        "size_bytes": row.size_bytes,
+        "is_public": row.is_public,
+        "url": f"/api/v1/partners/uploads/{row.id}",
+    }
+
+
+@router.get("/uploads/{upload_id}")
+def download_partner_upload(
+    upload_id: str,
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    row = db.query(PartnerUpload).filter(PartnerUpload.id == upload_id).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Uploaded file not found.")
+
+    if not row.is_public:
+        if current_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required to access private partner documents.",
+            )
+        if current_user.id != row.user_id and current_user.role != UserRole.ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access this document.",
+            )
+
+    ext = os.path.splitext(row.filename or "")[1].lower()
+    disp = "inline" if ext in INLINE_EXTENSIONS else "attachment"
+    safe_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", row.filename or "file")
+    return Response(
+        content=row.data,
+        media_type=row.content_type or "application/octet-stream",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'{disp}; filename="{safe_filename}"',
+        },
+    )
+
+
 @router.post("/apply", response_model=PartnerDraftResponse)
 def apply_for_partner(
     app_in: PartnerApplicationCreate,
@@ -323,27 +500,69 @@ def apply_for_partner(
             detail=f"An application for {display_role} is already pending administrative review."
         )
 
-    # Encode documents and portfolio references into description payload
-    doc_meta = []
-    if app_in.documents:
-        doc_meta.append(f"Docs: {', '.join(app_in.documents)}")
-    if app_in.portfolio_links:
-        doc_meta.append(f"Portfolio: {', '.join(app_in.portfolio_links)}")
-    if app_in.city:
-        doc_meta.append(f"City: {app_in.city}")
-    if app_in.phone:
-        doc_meta.append(f"Phone: {app_in.phone}")
-
+    application_data_json = None
+    draft_name = app_in.name.strip()
+    draft_price = float(app_in.price or 0.0)
     full_desc = app_in.description.strip()
-    if doc_meta:
-        full_desc += f" [{ ' | '.join(doc_meta) }]"
+
+    if target_role == UserRole.SALON_OWNER:
+        if app_in.salon_application is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Salon Owner registration requires all required salon onboarding sections (owner details, salon info, media, services, staff, products, facilities, policies, and payment details).",
+            )
+        salon_app = app_in.salon_application
+        ref_ids = _collect_salon_upload_ids(salon_app)
+        if ref_ids:
+            owned_rows = db.query(PartnerUpload.id, PartnerUpload.user_id).filter(PartnerUpload.id.in_(ref_ids)).all()
+            owned_map = {row_id: owner_uid for row_id, owner_uid in owned_rows}
+            invalid_ids = [rid for rid in ref_ids if owned_map.get(rid) != user.id]
+            if invalid_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="One or more uploaded documents or photos could not be verified for your account.",
+                )
+
+        svc_prices = [float(s.price) for s in salon_app.services_pricing.services if s.price > 0]
+        draft_name = salon_app.salon_info.salon_name.strip()
+        draft_price = round(sum(svc_prices) / len(svc_prices), 2) if svc_prices else float(app_in.price or 800.0)
+        application_data_json = json.dumps(salon_app.model_dump())
+
+        facilities_summary = ", ".join(salon_app.facilities.amenities)
+        if salon_app.facilities.other_amenities:
+            facilities_summary = (facilities_summary + ", " + salon_app.facilities.other_amenities).strip(", ")
+        full_desc = (
+            f"{salon_app.salon_info.description.strip()} "
+            f"[City: {salon_app.salon_info.city.strip()} | "
+            f"Address: {salon_app.salon_info.complete_address.strip()} | "
+            f"Hours: {salon_app.salon_info.working_hours.strip()} | "
+            f"Services: {len(salon_app.services_pricing.services)} | "
+            f"Staff: {len(salon_app.staff_details.staff)} | "
+            f"Facilities: {facilities_summary or 'Standard'} | "
+            f"Walk-in: {salon_app.booking_policies.walkin_availability.strip()}]"
+        )
+    else:
+        # Encode documents and portfolio references into description payload
+        doc_meta = []
+        if app_in.documents:
+            doc_meta.append(f"Docs: {', '.join(app_in.documents)}")
+        if app_in.portfolio_links:
+            doc_meta.append(f"Portfolio: {', '.join(app_in.portfolio_links)}")
+        if app_in.city:
+            doc_meta.append(f"City: {app_in.city}")
+        if app_in.phone:
+            doc_meta.append(f"Phone: {app_in.phone}")
+
+        if doc_meta:
+            full_desc += f" [{ ' | '.join(doc_meta) }]"
 
     draft = PartnerDraft(
         user_id=user.id,
         role=display_role,
-        name=app_in.name.strip(),
-        price=float(app_in.price or 0.0),
+        name=draft_name,
+        price=draft_price,
         description=full_desc,
+        application_data_json=application_data_json,
         status="PENDING"
     )
     db.add(draft)
@@ -357,7 +576,7 @@ def apply_for_partner(
 
     db.commit()
     db.refresh(draft)
-    return draft
+    return _serialize_partner_draft(draft)
 
 
 @router.get("/drafts", response_model=List[PartnerDraftResponse])
@@ -369,7 +588,7 @@ def get_drafts(
     q = db.query(PartnerDraft).filter(PartnerDraft.user_id == user.id)
     if role:
         q = q.filter(PartnerDraft.role == role)
-    return q.order_by(PartnerDraft.created_at.desc()).all()
+    return [_serialize_partner_draft(d) for d in q.order_by(PartnerDraft.created_at.desc()).all()]
 
 
 @router.post("/drafts", response_model=PartnerDraftResponse)
@@ -389,7 +608,7 @@ def create_draft(
     db.add(draft)
     db.commit()
     db.refresh(draft)
-    return draft
+    return _serialize_partner_draft(draft)
 
 
 def _ensure_default_availability(user_id: int, db: Session) -> None:
