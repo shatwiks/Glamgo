@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GlamGo</string>
+    <string name="title_activity_main">GlamGo</string>
+    <string name="package_name">in.glamgo.app.dev</string>
+    <string name="custom_url_scheme">in.glamgo.app.dev</string>
+</resources>

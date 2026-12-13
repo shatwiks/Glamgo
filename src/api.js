@@ -1,36 +1,68 @@
-const PRODUCTION_BACKEND_URL = 'https://glamgo-backend-lqn6.onrender.com/api/v1';
+import { resolveMobileApiBase } from './mobile/helpers.js';
+import { isNativeApp, secureTokenStorage } from './mobile/storage.js';
 
 function resolveApiBase() {
-  // On Vercel deployments (*.vercel.app), always use the same-origin /api/v1 rewrite proxy
-  // defined in vercel.json so browser requests never hit Render cross-origin CORS preflight blocks,
-  // even when window.GLAMGO_API_URL or VITE_API_BASE_URL is configured.
-  if (typeof window !== 'undefined' && window.location.hostname.endsWith('vercel.app')) {
-    return '/api/v1';
-  }
-  if (typeof window !== 'undefined' && window.GLAMGO_API_URL) {
-    return window.GLAMGO_API_URL;
-  }
-  const envUrl = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL;
-  if (envUrl && envUrl.includes('glamgo-backend.onrender.com') && !envUrl.includes('glamgo-backend-lqn6.onrender.com')) {
-    // Correct obsolete or typod Render URL lacking the dynamic suffix -lqn6
-    return PRODUCTION_BACKEND_URL;
-  }
-  if (envUrl) {
-    return envUrl;
-  }
-  return '/api/v1';
+  const hasWindow = typeof window !== 'undefined';
+  const loc = hasWindow ? window.location : null;
+  const envApiUrl = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL;
+  return resolveMobileApiBase({
+    hostname: loc?.hostname || '',
+    protocol: loc?.protocol || '',
+    windowApiUrl: hasWindow ? window.GLAMGO_API_URL : '',
+    envApiUrl: envApiUrl || '',
+    isNative: isNativeApp(),
+  });
 }
 
 const API_BASE = resolveApiBase();
+const DEFAULT_API_TIMEOUT_MS = 15000;
 
 export const tokenStorage = {
-  get: () => localStorage.getItem('glamgo_token'),
-  set: (token) => localStorage.setItem('glamgo_token', token),
-  remove: () => localStorage.removeItem('glamgo_token'),
-  getRefresh: () => localStorage.getItem('glamgo_refresh_token'),
-  setRefresh: (token) => localStorage.setItem('glamgo_refresh_token', token),
-  removeRefresh: () => localStorage.removeItem('glamgo_refresh_token'),
+  get: () => secureTokenStorage.get(),
+  set: (token) => secureTokenStorage.set(token),
+  remove: () => secureTokenStorage.remove(),
+  getRefresh: () => secureTokenStorage.getRefresh(),
+  setRefresh: (token) => secureTokenStorage.setRefresh(token),
+  removeRefresh: () => secureTokenStorage.removeRefresh(),
 };
+
+function createNetworkAwareError(err) {
+  if (err && err.name === 'AbortError') {
+    const timeoutErr = new Error('Connection timed out. Please check your network and try again.');
+    timeoutErr.isNetworkError = true;
+    return timeoutErr;
+  }
+  const msg = String(err?.message || '');
+  if (err?.name === 'TypeError' || /failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const netErr = new Error(
+      offline
+        ? 'You appear to be offline. Check your connection and tap Retry.'
+        : 'Unable to reach GlamGo servers right now. Check your connection and try again.'
+    );
+    netErr.isNetworkError = true;
+    return netErr;
+  }
+  return err;
+}
+
+async function fetchWithTimeout(url, fetchOptions = {}, timeoutMs = DEFAULT_API_TIMEOUT_MS) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const offlineErr = new Error('You appear to be offline. Check your connection and tap Retry.');
+    offlineErr.isNetworkError = true;
+    throw offlineErr;
+  }
+  const hasAbort = typeof AbortController !== 'undefined' && !fetchOptions.signal && timeoutMs > 0;
+  const controller = hasAbort ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, controller ? { ...fetchOptions, signal: controller.signal } : fetchOptions);
+  } catch (err) {
+    throw createNetworkAwareError(err);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export async function apiRequest(endpoint, options = {}) {
   const headers = {
@@ -44,15 +76,16 @@ export async function apiRequest(endpoint, options = {}) {
   }
 
   const url = `${API_BASE}${endpoint}`;
+  const { timeoutMs, ...fetchOptions } = options;
   try {
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
 
     // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (never on /auth/ or /payments/ gateway errors)
     if (res.status === 401 && !options._retry && !endpoint.startsWith('/auth/') && !endpoint.startsWith('/payments/')) {
       const refreshToken = tokenStorage.getRefresh();
       if (refreshToken) {
         try {
-          const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+          const refreshRes = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refresh_token: refreshToken })
@@ -67,9 +100,12 @@ export async function apiRequest(endpoint, options = {}) {
             tokenStorage.remove();
             tokenStorage.removeRefresh();
           }
-        } catch {
-          tokenStorage.remove();
-          tokenStorage.removeRefresh();
+        } catch (refreshErr) {
+          if (!refreshErr?.isNetworkError) {
+            tokenStorage.remove();
+            tokenStorage.removeRefresh();
+          }
+          throw refreshErr;
         }
       }
     }
@@ -350,16 +386,16 @@ export async function apiUploadPartnerFile(file, category = 'document') {
     const token = tokenStorage.get();
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch(`${API_BASE}/partners/uploads`, {
+    const res = await fetchWithTimeout(`${API_BASE}/partners/uploads`, {
       method: 'POST',
       headers,
       body: form,
-    });
+    }, 30000);
 
     if (res.status === 401 && !retry) {
       const refreshToken = tokenStorage.getRefresh();
       if (refreshToken) {
-        const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+        const refreshRes = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ refresh_token: refreshToken }),
@@ -391,7 +427,7 @@ export async function apiFetchPartnerUploadBlob(uploadId) {
   const headers = {};
   const token = tokenStorage.get();
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}/partners/uploads/${encodeURIComponent(uploadId)}`, { headers });
+  const res = await fetchWithTimeout(`${API_BASE}/partners/uploads/${encodeURIComponent(uploadId)}`, { headers }, 30000);
   if (!res.ok) {
     let errMsg = `Could not open file (HTTP ${res.status})`;
     try {

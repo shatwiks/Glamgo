@@ -1,4 +1,16 @@
+import { isNativeApp } from '../mobile/storage.js';
+import { sanitizeExternalHttpUrl } from '../mobile/helpers.js';
+
 const BANNER_STORAGE_KEY = 'glamgo_app_banner_dismissed';
+
+function getConfiguredAppUrls() {
+  const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : {};
+  return {
+    androidApkUrl: sanitizeExternalHttpUrl(env.VITE_ANDROID_APK_URL || ''),
+    playStoreUrl: sanitizeExternalHttpUrl(env.VITE_PLAY_STORE_URL || ''),
+    iosStoreUrl: sanitizeExternalHttpUrl(env.VITE_IOS_APP_URL || ''),
+  };
+}
 
 export function isAppBannerDismissed() {
   try {
@@ -19,7 +31,7 @@ export function dismissAppBanner() {
 }
 
 export function renderAppDownloadBanner(dismissed) {
-  if (dismissed || isAppBannerDismissed()) return '';
+  if (dismissed || isAppBannerDismissed() || isNativeApp()) return '';
   return (
     '<div class="app-download-banner" role="region" aria-label="Download the GlamGo App">' +
       '<div class="app-banner-inner">' +
@@ -37,7 +49,15 @@ export function renderAppDownloadBanner(dismissed) {
 }
 
 export function renderAppDownloadModal({ open, phone, statusMsg, errorMsg, esc }) {
-  if (!open) return '';
+  if (!open || isNativeApp()) return '';
+  const { androidApkUrl, playStoreUrl, iosStoreUrl } = getConfiguredAppUrls();
+  const androidHref = playStoreUrl || androidApkUrl;
+  const androidAction = androidHref
+    ? ' href="' + esc(androidHref) + '" target="_blank" rel="noopener noreferrer"'
+    : ' href="#app-play" data-action="app-store-click" data-id="Google Play"';
+  const iosAction = iosStoreUrl
+    ? ' href="' + esc(iosStoreUrl) + '" target="_blank" rel="noopener noreferrer"'
+    : ' href="#app-ios" data-action="app-store-click" data-id="Apple App Store"';
   return (
     '<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-download-title">' +
       '<div class="modal app-download-modal">' +
@@ -48,10 +68,10 @@ export function renderAppDownloadModal({ open, phone, statusMsg, errorMsg, esc }
         '<div class="app-modal-grid">' +
           '<div class="app-modal-main">' +
             '<div class="app-store-row">' +
-              '<a class="app-store-btn" href="#app-play" data-action="app-store-click" data-id="Google Play">' +
-                '<small>GET IT ON</small><strong>Google Play</strong>' +
+              '<a class="app-store-btn"' + androidAction + '>' +
+                '<small>' + (playStoreUrl ? 'GET IT ON' : androidApkUrl ? 'ANDROID BETA' : 'GET IT ON') + '</small><strong>' + (playStoreUrl ? 'Google Play' : androidApkUrl ? 'Download APK' : 'Google Play') + '</strong>' +
               '</a>' +
-              '<a class="app-store-btn" href="#app-ios" data-action="app-store-click" data-id="Apple App Store">' +
+              '<a class="app-store-btn"' + iosAction + '>' +
                 '<small>Download on the</small><strong>App Store</strong>' +
               '</a>' +
             '</div>' +

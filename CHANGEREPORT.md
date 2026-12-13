@@ -4,6 +4,55 @@
 
 ---
 
+## Prompt Entry — `2026-12-13`: Signed Tester Android APK Setup & Download Link Support
+
+**Objective & Timestamp:** Configure conditional Android release signing (`keystore.properties`), add optional `VITE_ANDROID_APK_URL` / store URL support to the website's **Get App** modal, generate a local gitignored tester signing keystore, and compile & verify the signed tester APK (`2026-12-13T21:45+05:30`). Changes kept local on `release/54ba3db` until explicit push approval; no keystore files or passwords committed or recorded.
+
+### Modified & Created Files
+- `.gitignore`: Added `android/keystore/` and `android/keystore.properties` exclusions.
+- `android/keystore.properties.example`: Added credential-free signing template.
+- `android/app/build.gradle`: Added conditional `signingConfigs.release` reading gitignored `android/keystore.properties` when present.
+- `src/components/appDownload.js`: Added optional `VITE_ANDROID_APK_URL`, `VITE_PLAY_STORE_URL`, and `VITE_IOS_APP_URL` support (sanitized via `sanitizeExternalHttpUrl`) in `renderAppDownloadModal()`.
+- `docs/MOBILE_SETUP.md`: Documented Section 8 (`Tester APK Distribution`).
+
+### Verification Results
+- `npm run cap:config && npm run build && npx cap sync android`: **Succeeded** (`vite v7.3.7`, `49 modules transformed`, `2.44s`).
+- `.\gradlew.bat assembleRelease --no-daemon`: **BUILD SUCCESSFUL** (`486 actionable tasks: 475 executed, 11 up-to-date`, `4m 5s`), producing signed `android/app/build/outputs/apk/release/app-release.apk` (`8,807,075 bytes`) + copy `GlamGo-tester.apk`.
+- `apksigner.bat verify --print-certs`: Verified `Signer #1 certificate DN: CN=GlamGo Tester, OU=Mobile, O=GlamGo, L=Bengaluru, ST=Karnataka, C=IN`.
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`211.29ms`).
+
+---
+
+## Prompt Entry — `2026-12-13`: Build GlamGo Capacitor 8 Mobile App (Android + Prepared iOS)
+
+**Objective & Timestamp:** Package GlamGo’s shared Vite + Vanilla JS marketplace into a Capacitor 8 (`8.7.1`) mobile application (`android/` + CocoaPods-prepared `ios/`) connecting to the shared FastAPI backend, preserving Customer, Partner, and Admin flows, desktop/mobile web functionality, secure native token storage, foreground geolocation, Android back-button/safe-area navigation, and native Razorpay checkout (`2026-12-13T21:00+05:30`). Changes kept strictly local on `release/54ba3db` until explicit push confirmation.
+
+### Modified & Created Files
+- `package.json`, `package-lock.json`: Added `@capacitor/core@8.7.1`, `@capacitor/android@8.7.1`, `@capacitor/ios@8.7.1`, `@capacitor/cli@8.7.1`, `@capacitor/assets@4.0.0`, `@capacitor/app@8.1.2`, `@capacitor/browser@8.0.5`, `@capacitor/geolocation@8.2.6`, `@capacitor/keyboard@8.0.6`, `@capacitor/network@8.0.1`, `@capacitor/splash-screen@8.0.2`, `@capacitor/status-bar@8.0.4`, `@aparajita/capacitor-secure-storage@8.0.1`, `capacitor-razorpay@1.3.0`, and mobile scripts (`cap:config`, `cap:assets`, `cap:sync`, `cap:android`, `cap:ios`, `mobile:build:emulator`, `mobile:build:staging`, `mobile:build:prod`).
+- `.gitignore`: Added ignore rules for Android/iOS build outputs, Pods, local SDK paths, keystores/provisioning profiles, and `.env.mobile.*.local` files.
+- `.env.mobile.emulator.example`, `.env.mobile.staging.example`, `.env.mobile.production.example`: Added clean environment templates with provisional `CAP_APP_ID=in.glamgo.app.dev` and no secrets.
+- `scripts/prepare-mobile-config.mjs`, `capacitor.config.json`: Generated Capacitor config (`appName: GlamGo`, `webDir: dist`, `androidScheme: https`, `StatusBar` `LIGHT` style on `#F7F4EF`, splash config).
+- `scripts/generate-mobile-assets.mjs`, `resources/*`, `public/assets/icons/*`, `public/manifest.webmanifest`: Generated crisp adaptive icons and light/dark splash assets (`74` Android, `7` iOS, `7` PWA assets).
+- `android/`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/debug/AndroidManifest.xml`, `android/app/src/debug/res/xml/network_security_config_dev.xml`: Added Android native project with `allowBackup="false"`, `usesCleartextTraffic="false"` (and debug-only `10.0.2.2` cleartext config), `adjustResize`, foreground-only location permissions, `glamgo://` deep link intent filter, App Links template, and UPI app `<queries>`.
+- `ios/`, `ios/App/App/Info.plist`: Prepared iOS CocoaPods project (`9` plugins detected) with `NSLocationWhenInUseUsageDescription`, `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `glamgo` URL scheme, and UPI/external `LSApplicationQueriesSchemes`.
+- `backend/app/core/config.py`: Added `"https://localhost"`, `"capacitor://localhost"`, and `"http://localhost"` to `BACKEND_CORS_ORIGINS` (requires backend deploy before packaged mobile release).
+- `index.html`: Added `viewport-fit=cover` for edge-to-edge notch/safe-area rendering.
+- `src/components/appDownload.js`: Hid web app-download banner and modal when running inside `isNativeApp()`.
+- `src/mobile/helpers.js`, `src/mobile/storage.js`, `src/mobile/location.js`, `src/mobile/payments.js`, `src/mobile/native.js`: Added pure platform helpers, Keystore/Keychain-backed secure token storage with `localStorage` migration, `@capacitor/geolocation` permission handling, `capacitor-razorpay` native wrapper, and Android back-button / deep-link / network / keyboard / splash / status-bar lifecycle handlers.
+- `src/api.js`: Resolved Capacitor native origins via `resolveMobileApiBase()`, delegated `tokenStorage` to `secureTokenStorage`, and added `15s`/`30s` `AbortController` timeouts + offline-safe error handling without dropping refresh tokens on temporary disconnects.
+- `src/app.js`, `styles.css`: Integrated native boot initialization (`initSecureTokenStorage`, `initNativeShell`), sticky `.offline-status-banner` with retry, resume booking/order reconciliation, dual Web + Native Razorpay checkout flows (`apiVerifyPayment`), foreground geolocation integration, authenticated inline preview overlay for partner uploads on native, external URL routing (`openExternalUrl`), and safe-area/keyboard CSS rules.
+- `docs/MOBILE_SETUP.md`: Added complete mobile setup, local backend connectivity, architecture, push/deep-link limitations, and Play Store / App Store release-readiness guide.
+- `tests/mobile-native.test.mjs`: Added unit tests covering `resolveMobileApiBase`, `parseGlamGoDeepLink`, `sanitizeExternalHttpUrl`, and `resolveBackNavigationStep`.
+
+### Verification Results
+- `npm run cap:config && npm run build && npx cap sync && npx cap ls`: **Succeeded** (`vite v7.3.7`, `49 modules transformed`, `3.31s`; `9 Capacitor plugins` synced for both `android` and `ios`).
+- `.\gradlew.bat assembleDebug --no-daemon` (with Temurin JDK `21.0.13.1` + Android SDK `android-36` + Build-Tools `35.0.0`/`36.0.0`): **BUILD SUCCESSFUL** (`365 actionable tasks`, `9m 58s`), producing `android/app/build/outputs/apk/debug/app-debug.apk` (`10,406,269 bytes`).
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`295.73ms`).
+- `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests -q`: **38 passed** (`33.39s`).
+- **Remaining Hardware Verification:** Live Android Emulator or USB device launch/QA (`adb devices` currently empty) and macOS/Xcode iOS build/run.
+
+---
+
 ## Prompt Entry — `2026-12-03`: Redesign Salon Detail Page Layout (Preserve Colors & Fonts)
 
 **Objective & Timestamp:** Redesign `salonDetail()` (`2026-12-03T18:55+05:30`) to match the asymmetric hero + rounded photo carousel, rating pill, 3-column Service Categories cards with icons/subtitles, split Team + Customer Reviews row, and sticky `VISIT DETAILS` card with pill CTA — while preserving GlamGo's exact existing background palette and Serif/Sans fonts. Changes kept local until explicit push approval.

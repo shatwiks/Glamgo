@@ -6,6 +6,25 @@ import {
   renderAppDownloadModal
 } from './components/appDownload.js';
 import {
+  parseGlamGoDeepLink,
+  resolveBackNavigationStep,
+} from './mobile/helpers.js';
+import {
+  isNativeApp,
+  initSecureTokenStorage,
+} from './mobile/storage.js';
+import { detectDeviceCoordinates } from './mobile/location.js';
+import {
+  supportsNativeRazorpay,
+  openNativeRazorpayCheckout,
+} from './mobile/payments.js';
+import {
+  hideNativeSplash,
+  syncNativeStatusBar,
+  openExternalUrl,
+  initNativeShell,
+} from './mobile/native.js';
+import {
   tokenStorage,
   apiLogin,
   apiRegister,
@@ -343,11 +362,7 @@ async function reverseGeocodeCoords(lat, lng) {
   } catch {}
   return nearestKnownCityForCoords(lat, lng);
 }
-function requestLiveLocation({ silent = false } = {}) {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    if (!silent) toast('Live location is not supported in this browser.');
-    return;
-  }
+async function requestLiveLocation({ silent = false } = {}) {
   if (silent) {
     try {
       if (sessionStorage.getItem('glamgo-geo-asked') === '1') return;
@@ -356,34 +371,33 @@ function requestLiveLocation({ silent = false } = {}) {
   } else {
     toast('Detecting your live location…');
   }
-  navigator.geolocation.getCurrentPosition(
-    async pos => {
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const prevCity = currentLocationCity();
-      state.userCoords = [lat, lng];
-      const resolved = await reverseGeocodeCoords(lat, lng);
-      if (resolved && resolved.city) {
-        state.location = resolved.label;
-        state.locationCity = resolved.city;
-      }
-      state.salonDistanceFilter = 'all';
-      persist();
-      if (!silent || (resolved && resolved.city.toLowerCase() !== prevCity.toLowerCase())) {
-        toast('Showing listings for ' + (resolved?.label || state.location));
-      }
-      void loadCatalogFeeds();
-      if (canSafelyBackgroundRender()) render();
-    },
-    err => {
-      if (!silent) {
-        toast(err?.code === 1
-          ? 'Live location blocked in browser settings — choose your city in Location.'
-          : 'Unable to detect live GPS right now — choose your city in Location.');
-      }
-    },
-    { enableHighAccuracy: !silent, timeout: 10000, maximumAge: 300000 }
-  );
+  const locResult = await detectDeviceCoordinates({
+    highAccuracy: !silent,
+    timeout: 10000,
+    maximumAge: 300000,
+    promptIfNeeded: !silent,
+  });
+  if (locResult?.status === 'granted' && Array.isArray(locResult.coords)) {
+    const [lat, lng] = locResult.coords;
+    const prevCity = currentLocationCity();
+    state.userCoords = [lat, lng];
+    const resolved = await reverseGeocodeCoords(lat, lng);
+    if (resolved && resolved.city) {
+      state.location = resolved.label;
+      state.locationCity = resolved.city;
+    }
+    state.salonDistanceFilter = 'all';
+    persist();
+    if (!silent || (resolved && resolved.city.toLowerCase() !== prevCity.toLowerCase())) {
+      toast('Showing listings for ' + (resolved?.label || state.location));
+    }
+    void loadCatalogFeeds();
+    if (canSafelyBackgroundRender()) render();
+    return;
+  }
+  if (!silent && locResult?.message) {
+    toast(locResult.message);
+  }
 }
 
 let locationDraft = null;
@@ -1091,7 +1105,8 @@ const state = {
   bookingBusy: false,
   pendingBooking: null,
   pendingBookingKey: null,
-  bookingNotice: null
+  bookingNotice: null,
+  isOffline: typeof navigator !== 'undefined' ? navigator.onLine === false : false
 };
 
 const app = document.getElementById('app');
@@ -1387,7 +1402,7 @@ function requireAuth(resume = null, message = 'Please sign in to continue.') {
   if (message) toast(message);
   return false;
 }
-const setExperience = id => { state.experience = id; state.view = 'landing'; state.activeNav = 'landing'; state.modal = null; state.menu = false; state.mobileMenu = false; state.filterDrawerOpen = false; state.filterDrawerDraft = null; state.searchOpen = false; persist(); if (window.location.protocol !== 'file:') window.history.replaceState(null, '', '/' + routeHashForExperience(id)); render(); window.scrollTo({top:0,behavior:'instant'}); };
+const setExperience = id => { state.experience = id; state.view = 'landing'; state.activeNav = 'landing'; state.modal = null; state.menu = false; state.mobileMenu = false; state.filterDrawerOpen = false; state.filterDrawerDraft = null; state.searchOpen = false; persist(); if (!isNativeApp() && window.location.protocol !== 'file:') window.history.replaceState(null, '', '/' + routeHashForExperience(id)); render(); window.scrollTo({top:0,behavior:'instant'}); };
 const navigate = view => { state.view = view; if (view === 'landing' && !state.activeNav) state.activeNav = 'landing'; state.modal = null; state.menu = false; state.mobileMenu = false; state.filterDrawerOpen = false; state.filterDrawerDraft = null; render(); window.scrollTo({top:0,behavior:'instant'}); };
 const image = (src, alt, cls='') => '<img class="'+esc(cls)+'" src="'+esc(src)+'" alt="'+esc(alt)+'" decoding="sync">';
 const button = (label, action, cls='btn-primary', attrs='') => '<button class="btn '+cls+'" data-action="'+action+'" '+attrs+'>'+label+'</button>';
@@ -3895,13 +3910,19 @@ async function handleAiUserMessage(query) {
   }, 50);
 }
 
+const offlineBannerHtml = () => state.isOffline
+  ? '<div class="offline-status-banner" role="status"><span>You appear offline. Check your connection to load live prices and bookings.</span><button type="button" class="offline-retry-btn" data-action="retry-connection">Retry</button></div>'
+  : '';
+
 function render(){
   const customerTheme = ['landing','service-detail','salon-detail','product-detail','account','cart','checkout','order-success','tracking','booking-success'].includes(state.view);
-  document.body.classList.toggle('theme-men', customerTheme && isMenExperience());
+  const menThemeActive = customerTheme && isMenExperience();
+  document.body.classList.toggle('theme-men', menThemeActive);
+  void syncNativeStatusBar(menThemeActive ? 'men' : 'women');
   if (state.modal !== 'location' && locationDraft) { locationDraft = null; locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); }
   destroyActiveMaps();
   if(state.view === 'public'){
-    app.innerHTML = renderAppDownloadBanner(state.appBannerDismissed) +
+    app.innerHTML = offlineBannerHtml() + renderAppDownloadBanner(state.appBannerDismissed) +
       publicLanding({ signedIn: state.signedIn, experience: state.experience, menu: state.publicMenu, icon }) +
       renderAppDownloadModal({
         open: state.appDownloadModal,
@@ -3913,10 +3934,10 @@ function render(){
     document.body.classList.toggle('modal-open', Boolean(state.appDownloadModal));
     return;
   }
-  if(state.view === 'auth' || (!state.signedIn && PROTECTED_VIEWS.has(state.view))){ app.innerHTML = auth(); document.body.classList.remove('modal-open'); return; }
-  if(state.view === 'onboarding'){ app.innerHTML = onboarding(); document.body.classList.remove('modal-open'); return; }
+  if(state.view === 'auth' || (!state.signedIn && PROTECTED_VIEWS.has(state.view))){ app.innerHTML = offlineBannerHtml() + auth(); document.body.classList.remove('modal-open'); return; }
+  if(state.view === 'onboarding'){ app.innerHTML = offlineBannerHtml() + onboarding(); document.body.classList.remove('modal-open'); return; }
   if(state.view === 'partner'){
-    app.innerHTML = partnerPage() + modal();
+    app.innerHTML = offlineBannerHtml() + partnerPage() + modal();
     document.body.classList.toggle('modal-open', !!state.modal);
     return;
   }
@@ -3925,7 +3946,7 @@ function render(){
       toast('Unauthorized access. Administrator privileges required.');
       state.view = 'landing';
     } else {
-      app.innerHTML = adminPage() + modal();
+      app.innerHTML = offlineBannerHtml() + adminPage() + modal();
       document.body.classList.toggle('modal-open', !!state.modal);
       return;
     }
@@ -3940,7 +3961,7 @@ function render(){
     errorMsg: state.appShareError,
     esc
   });
-  app.innerHTML = appBannerHtml + (isDemoCatalogue ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>' : hasLocalDemo ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>' : '') + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
+  app.innerHTML = offlineBannerHtml() + appBannerHtml + (isDemoCatalogue ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>' : hasLocalDemo ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>' : '') + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
   document.body.classList.toggle('modal-open', Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal));
   if(state.modal === 'location'){
     void mountLocationPickerMap();
@@ -4003,7 +4024,7 @@ async function action(el){
   }
   if(a==='public-home'){
     pendingAuthResume=null; state.publicMenu=false; state.experience='home'; state.view='landing'; state.activeNav='landing'; persist();
-    if(window.location.protocol !== 'file:') window.history.replaceState(null, '', '/');
+    if(!isNativeApp() && window.location.protocol !== 'file:') window.history.replaceState(null, '', '/');
     render(); window.scrollTo({top:0,behavior:'instant'});
   }
   else if(a==='public-menu'){ state.publicMenu=!state.publicMenu; render(); document.querySelector('.public-menu-toggle')?.focus(); }
@@ -4440,6 +4461,17 @@ async function action(el){
     render();
     return;
   }
+  else if(a==='retry-connection'){
+    state.isOffline = typeof navigator !== 'undefined' ? navigator.onLine === false : false;
+    if (state.isOffline) {
+      toast('Still offline — check Wi-Fi or mobile data.');
+    } else {
+      toast('Connection restored — refreshing live catalog…');
+      await loadCatalogFeeds();
+    }
+    render();
+    return;
+  }
   else if(a==='add-cart'){
     const prod = products.find(p => p.id === id);
     if(!prod) return;
@@ -4620,6 +4652,99 @@ async function action(el){
         return;
       }
 
+      if (!state.pendingPaymentKey) {
+        state.pendingPaymentKey = 'pay-' + order.id + '-' + Date.now();
+      }
+      const payOrder = await apiCreatePaymentOrder(order.total, order.id, null, state.pendingPaymentKey);
+      const completeCheckoutWithResponse = async response => {
+        try {
+          const verifyRes = await apiVerifyPayment({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+            order_id: order.id
+          });
+          if (verifyRes?.payment_status === 'refunded_oos' || verifyRes?.payment_status === 'refund_pending_oos' || verifyRes?.success === false) {
+            state.paymentNotice = {
+              type: 'error',
+              title: 'Stock sold out after hold expired',
+              message: verifyRes.message || 'An automatic full refund has been initiated. Please review your bag before retrying.'
+            };
+            state.pendingCheckoutOrder = null;
+            state.pendingReservation = null;
+            state.checkoutBusy = false;
+            persist();
+            render();
+            toast('Order out of stock; full refund initiated.');
+            return;
+          }
+          try {
+            const freshOrders = await apiGetMyOrders();
+            state.orders = freshOrders;
+          } catch {
+            const paidOrder = { ...order, payment_status: 'completed', razorpay_order_id: payOrder.razorpay_order_id };
+            if (!state.orders.some(o => o.id === order.id)) state.orders.unshift(paidOrder);
+          }
+          state.notifications.unshift({ type: 'order', text: `Your order ${order.id} is confirmed & paid.` });
+          state.cart = {};
+          state.cartVariants = {};
+          state.coupon = '';
+          state.couponDiscount = 0;
+          state.applyWalletCredit = false;
+          invalidateCheckoutState(true);
+          state.checkoutBusy = false;
+          persist();
+          navigate('order-success');
+          toast('Payment verified and order confirmed!');
+        } catch (verifyErr) {
+          state.paymentNotice = {
+            type: 'error',
+            title: 'Payment verification failed',
+            message: (verifyErr.message || 'We could not verify your payment with the gateway.') + ' Your bag remains saved — retry payment or contact support with order #' + order.id + '.'
+          };
+          state.checkoutBusy = false;
+          persist();
+          render();
+          toast(verifyErr.message || 'Payment verification failed');
+        }
+      };
+
+      if (supportsNativeRazorpay()) {
+        nativePaymentInFlight = true;
+        try {
+          const nativeRes = await openNativeRazorpayCheckout({
+            key: payOrder.key_id || import.meta.env?.VITE_RAZORPAY_KEY_ID,
+            amountPaise: payOrder.amount_paise ?? Math.round(payOrder.amount * 100),
+            currency: payOrder.currency || 'INR',
+            name: 'GlamGo Luxury Beauty',
+            description: `Order #${order.id}`,
+            orderId: payOrder.razorpay_order_id || payOrder.order_id,
+            prefill: {
+              name: state.user?.name || '',
+              email: state.user?.email || '',
+              contact: state.user?.phone || ''
+            },
+            themeColor: '#1E1C1A'
+          });
+          await completeCheckoutWithResponse(nativeRes);
+        } catch (nativeErr) {
+          state.paymentNotice = {
+            type: nativeErr?.cancelled ? 'warn' : 'error',
+            title: nativeErr?.cancelled ? 'Payment cancelled' : 'Payment failed',
+            message: nativeErr?.cancelled
+              ? 'You closed the payment window before completing payment. Your bag is preserved — click Retry payment whenever you are ready.'
+              : ((nativeErr?.message || 'Payment was declined or interrupted.') + ' Your bag is still saved — please retry or choose another payment method.')
+          };
+          state.checkoutBusy = false;
+          persist();
+          render();
+          toast(nativeErr?.cancelled ? 'Payment cancelled. Your bag is saved.' : 'Payment failed. Please retry.');
+        } finally {
+          nativePaymentInFlight = false;
+        }
+        return;
+      }
+
       const rzpReady = await ensureRazorpayLoaded();
       if (!rzpReady || typeof window.Razorpay !== 'function') {
         state.paymentNotice = {
@@ -4632,10 +4757,6 @@ async function action(el){
         return;
       }
 
-      if (!state.pendingPaymentKey) {
-        state.pendingPaymentKey = 'pay-' + order.id + '-' + Date.now();
-      }
-      const payOrder = await apiCreatePaymentOrder(order.total, order.id, null, state.pendingPaymentKey);
       let terminalOutcome = false;
       const rzp = new window.Razorpay({
         key: payOrder.key_id || import.meta.env?.VITE_RAZORPAY_KEY_ID,
@@ -4652,56 +4773,7 @@ async function action(el){
         theme: { color: '#1E1C1A' },
         handler: async function (response) {
           terminalOutcome = true;
-          try {
-            const verifyRes = await apiVerifyPayment({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-              order_id: order.id
-            });
-            if (verifyRes?.payment_status === 'refunded_oos' || verifyRes?.payment_status === 'refund_pending_oos' || verifyRes?.success === false) {
-              state.paymentNotice = {
-                type: 'error',
-                title: 'Stock sold out after hold expired',
-                message: verifyRes.message || 'An automatic full refund has been initiated. Please review your bag before retrying.'
-              };
-              state.pendingCheckoutOrder = null;
-              state.pendingReservation = null;
-              state.checkoutBusy = false;
-              persist();
-              render();
-              toast('Order out of stock; full refund initiated.');
-              return;
-            }
-            try {
-              const freshOrders = await apiGetMyOrders();
-              state.orders = freshOrders;
-            } catch {
-              const paidOrder = { ...order, payment_status: 'completed', razorpay_order_id: payOrder.razorpay_order_id };
-              if (!state.orders.some(o => o.id === order.id)) state.orders.unshift(paidOrder);
-            }
-            state.notifications.unshift({ type: 'order', text: `Your order ${order.id} is confirmed & paid.` });
-            state.cart = {};
-            state.cartVariants = {};
-            state.coupon = '';
-            state.couponDiscount = 0;
-            state.applyWalletCredit = false;
-            invalidateCheckoutState(true);
-            state.checkoutBusy = false;
-            persist();
-            navigate('order-success');
-            toast('Payment verified and order confirmed!');
-          } catch (verifyErr) {
-            state.paymentNotice = {
-              type: 'error',
-              title: 'Payment verification failed',
-              message: (verifyErr.message || 'We could not verify your payment with the gateway.') + ' Your bag remains saved — retry payment or contact support with order #' + order.id + '.'
-            };
-            state.checkoutBusy = false;
-            persist();
-            render();
-            toast(verifyErr.message || 'Payment verification failed');
-          }
+          await completeCheckoutWithResponse(response);
         },
         modal: {
           ondismiss: function() {
@@ -5019,10 +5091,35 @@ async function action(el){
   }
   else if(a==='open-partner-upload'){
     try {
-      const { blob } = await apiFetchPartnerUploadBlob(id);
+      const { blob, contentType } = await apiFetchPartnerUploadBlob(id);
       const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      if (isNativeApp()) {
+        const existing = document.getElementById('native-doc-backdrop');
+        if (existing) existing.remove();
+        const wrap = document.createElement('div');
+        wrap.id = 'native-doc-backdrop';
+        wrap.className = 'native-doc-backdrop';
+        const isImg = String(contentType || '').startsWith('image/');
+        wrap.innerHTML =
+          '<div class="native-doc-bar">' +
+            '<span>Partner document preview</span>' +
+            '<button type="button" class="native-doc-close">Close</button>' +
+          '</div>' +
+          '<div class="native-doc-frame">' +
+            (isImg
+              ? `<img src="${blobUrl}" alt="Uploaded partner document">`
+              : `<iframe src="${blobUrl}" title="Uploaded partner document"></iframe>`) +
+          '</div>';
+        const cleanup = () => {
+          wrap.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 500);
+        };
+        wrap.querySelector('.native-doc-close')?.addEventListener('click', cleanup);
+        document.body.appendChild(wrap);
+      } else {
+        window.open(blobUrl, '_blank', 'noopener');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      }
     } catch (err) {
       toast(err.message || 'Could not open uploaded document');
     }
@@ -5344,6 +5441,75 @@ async function action(el){
       }
 
       if (booked.price > 0) {
+        const payOrder = await apiCreatePaymentOrder(booked.price, null, booked.id);
+        const completeBookingWithResponse = async response => {
+          try {
+            await apiVerifyPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              booking_id: booked.id
+            });
+            let paidBooking = { ...booked, status: 'confirmed', payment_status: 'completed', razorpay_order_id: payOrder.razorpay_order_id };
+            try { const refreshed = await apiGetMyBookings(); paidBooking = refreshed.find(item => item.id === booked.id) || paidBooking; } catch {}
+            const bookingIndex = state.bookings.findIndex(item => item.id === booked.id);
+            if (bookingIndex < 0) state.bookings.unshift(paidBooking); else state.bookings[bookingIndex] = { ...paidBooking, status: 'confirmed' };
+            state.notifications.unshift({ type: 'booking', text: `Your ${s?.name||'service'} appointment #${booked.id} is confirmed & paid.` });
+            state.modal = null;
+            state.pendingBooking = null;
+            state.pendingBookingKey = null;
+            state.bookingNotice = null;
+            state.bookingBusy = false;
+            persist();
+            navigate('booking-success');
+            toast('Booking paid & confirmed!');
+          } catch (verifyErr) {
+            state.bookingNotice = {
+              type: 'error',
+              title: 'Booking payment verification failed',
+              message: (verifyErr.message || 'Could not verify booking payment.') + ' Please retry payment.'
+            };
+            state.bookingBusy = false;
+            render();
+            toast(verifyErr.message || 'Booking payment verification failed');
+          }
+        };
+
+        if (supportsNativeRazorpay()) {
+          nativePaymentInFlight = true;
+          try {
+            const nativeRes = await openNativeRazorpayCheckout({
+              key: payOrder.key_id || import.meta.env?.VITE_RAZORPAY_KEY_ID,
+              amountPaise: payOrder.amount_paise ?? Math.round(payOrder.amount * 100),
+              currency: payOrder.currency || 'INR',
+              name: 'GlamGo Luxury Beauty',
+              description: `Appointment #${booked.id} (${s?.name || 'Service'})`,
+              orderId: payOrder.razorpay_order_id || payOrder.order_id,
+              prefill: {
+                name: state.user?.name || '',
+                email: state.user?.email || '',
+                contact: state.user?.phone || ''
+              },
+              themeColor: '#1E1C1A'
+            });
+            await completeBookingWithResponse(nativeRes);
+          } catch (nativeErr) {
+            state.bookingNotice = {
+              type: nativeErr?.cancelled ? 'warn' : 'error',
+              title: nativeErr?.cancelled ? 'Payment cancelled' : 'Booking payment failed',
+              message: nativeErr?.cancelled
+                ? 'Payment window was closed. Retry payment to finish booking #' + booked.id + '.'
+                : ((nativeErr?.message || 'Payment declined.') + ' Please retry.')
+            };
+            state.bookingBusy = false;
+            render();
+            toast(nativeErr?.cancelled ? 'Booking payment cancelled.' : 'Booking payment failed.');
+          } finally {
+            nativePaymentInFlight = false;
+          }
+          return;
+        }
+
         const rzpReady = await ensureRazorpayLoaded();
         if (!rzpReady || typeof window.Razorpay !== 'function') {
           state.bookingNotice = {
@@ -5351,10 +5517,11 @@ async function action(el){
             title: 'Payment window unavailable',
             message: 'The payment gateway script failed to load. Please retry.'
           };
+          state.bookingBusy = false;
           toast('Payment window unavailable. Please retry.');
+          render();
           return;
         }
-        const payOrder = await apiCreatePaymentOrder(booked.price, null, booked.id);
         let terminalOutcome = false;
         const rzp = new window.Razorpay({
           key: payOrder.key_id || import.meta.env?.VITE_RAZORPAY_KEY_ID,
@@ -5371,36 +5538,7 @@ async function action(el){
           theme: { color: '#1E1C1A' },
           handler: async function (response) {
             terminalOutcome = true;
-            try {
-              await apiVerifyPayment({
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature: response.razorpay_signature,
-                booking_id: booked.id
-              });
-              let paidBooking = { ...booked, status: 'confirmed', payment_status: 'completed', razorpay_order_id: payOrder.razorpay_order_id };
-              try { const refreshed = await apiGetMyBookings(); paidBooking = refreshed.find(item => item.id === booked.id) || paidBooking; } catch {}
-              const bookingIndex = state.bookings.findIndex(item => item.id === booked.id);
-              if (bookingIndex < 0) state.bookings.unshift(paidBooking); else state.bookings[bookingIndex] = { ...paidBooking, status: 'confirmed' };
-              state.notifications.unshift({ type: 'booking', text: `Your ${s?.name||'service'} appointment #${booked.id} is confirmed & paid.` });
-              state.modal = null;
-              state.pendingBooking = null;
-              state.pendingBookingKey = null;
-              state.bookingNotice = null;
-              state.bookingBusy = false;
-              persist();
-              navigate('booking-success');
-              toast('Booking paid & confirmed!');
-            } catch (verifyErr) {
-              state.bookingNotice = {
-                type: 'error',
-                title: 'Booking payment verification failed',
-                message: (verifyErr.message || 'Could not verify booking payment.') + ' Please retry payment.'
-              };
-              state.bookingBusy = false;
-              render();
-              toast(verifyErr.message || 'Booking payment verification failed');
-            }
+            await completeBookingWithResponse(response);
           },
           modal: {
             ondismiss: function() {
@@ -5455,10 +5593,25 @@ async function action(el){
   }
 }
 
+let nativePaymentInFlight = false;
+
 document.addEventListener('click', e => {
   if(e.target.classList.contains('modal-backdrop')){ state.modal=null; render(); return; }
   const el = e.target.closest('[data-action]');
-  if(!el) return;
+  if(!el){
+    if (isNativeApp()) {
+      const anchor = e.target.closest('a[href]');
+      const href = anchor?.getAttribute('href') || '';
+      if (anchor && href && !href.startsWith('#')) {
+        const lower = href.toLowerCase();
+        if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('tel:') || lower.startsWith('mailto:') || lower.startsWith('geo:') || anchor.target === '_blank') {
+          e.preventDefault();
+          void openExternalUrl(anchor.href || href, true);
+        }
+      }
+    }
+    return;
+  }
   e.preventDefault();
   action(el);
 });
@@ -5486,7 +5639,7 @@ function applyPostAuthNavigation(role) {
     if (resume.view === 'checkout') ensureCheckoutReservation();
     return null;
   }
-  if (role !== 'admin' && window.location.hash === '#admin') {
+  if (role !== 'admin' && window.location.hash === '#admin' && !isNativeApp()) {
     history.replaceState(null, '', '#home');
   }
   state.experience = state.experience || 'home';
@@ -6539,8 +6692,152 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function applyDeepLinkRoute(route) {
+  if (!route) return;
+  if (route.productId) {
+    state.experience = 'shop';
+    state.selectedProduct = route.productId;
+    state.productVariant = null;
+    state.pdpTab = 'details';
+    state.view = 'product-detail';
+    ensureProductExtras(route.productId);
+    render();
+    return;
+  }
+  if (route.salonId) {
+    state.experience = 'salon';
+    state.selectedSalon = route.salonId;
+    state.view = 'salon-detail';
+    render();
+    return;
+  }
+  if (route.serviceId) {
+    state.experience = 'home';
+    state.selectedService = route.serviceId;
+    state.view = 'service-detail';
+    render();
+    return;
+  }
+  if (route.view === 'partner') {
+    if (route.partnerRole) state.partnerRole = route.partnerRole;
+    if (!requireAuth({ view: 'partner', partnerRole: state.partnerRole }, 'Sign in to access Partner Portal')) return;
+    state.view = 'partner';
+    render();
+    void loadPartnerData();
+    return;
+  }
+  if (route.experience) {
+    state.experience = route.experience;
+    state.view = 'landing';
+    state.activeNav = 'landing';
+    persist();
+    render();
+    return;
+  }
+  if (route.view) {
+    state.view = route.view;
+    render();
+  }
+}
+
+function handleNativeBackButton() {
+  const step = resolveBackNavigationStep({
+    aiChatOpen: state.aiChatOpen,
+    publicMenu: state.publicMenu,
+    filterDrawerOpen: state.filterDrawerOpen,
+    mobileMenu: state.mobileMenu,
+    menu: state.menu,
+    appDownloadModal: state.appDownloadModal,
+    modal: state.modal,
+    checkoutBusy: state.checkoutBusy,
+    bookingBusy: state.bookingBusy,
+    view: state.view,
+  });
+  switch (step.action) {
+    case 'block_busy':
+      toast('Please finish or cancel the active payment before leaving.');
+      return step;
+    case 'close_ai_chat':
+      state.aiChatOpen = false;
+      render();
+      return step;
+    case 'close_public_menu':
+      state.publicMenu = false;
+      render();
+      return step;
+    case 'close_filter_drawer':
+      state.filterDrawerOpen = false;
+      state.filterDrawerDraft = null;
+      render();
+      return step;
+    case 'close_mobile_menu':
+      state.mobileMenu = false;
+      render();
+      return step;
+    case 'close_menu':
+      state.menu = false;
+      render();
+      return step;
+    case 'close_app_download':
+      state.appDownloadModal = false;
+      render();
+      return step;
+    case 'close_modal':
+      state.modal = null;
+      render();
+      return step;
+    case 'go_view':
+      navigate(step.view);
+      return step;
+    default:
+      return step;
+  }
+}
+
+async function reconcileMobileStateOnResume() {
+  if (!state.signedIn || nativePaymentInFlight) return;
+  try {
+    const [myB, myO, myN] = await Promise.allSettled([
+      apiGetMyBookings(),
+      apiGetMyOrders(),
+      apiGetNotifications(),
+    ]);
+    if (myB.status === 'fulfilled' && Array.isArray(myB.value)) {
+      state.bookings = myB.value;
+      if (state.pendingBooking?.booked?.id) {
+        const synced = myB.value.find(b => b.id === state.pendingBooking.booked.id);
+        if (synced && (synced.payment_status === 'completed' || synced.status === 'confirmed')) {
+          state.pendingBooking = null;
+          state.pendingBookingKey = null;
+          state.bookingNotice = null;
+        }
+      }
+    }
+    if (myO.status === 'fulfilled' && Array.isArray(myO.value)) {
+      state.orders = myO.value;
+      if (state.pendingCheckoutOrder?.id) {
+        const syncedOrder = myO.value.find(o => o.id === state.pendingCheckoutOrder.id);
+        if (syncedOrder && syncedOrder.payment_status === 'completed') {
+          state.pendingCheckoutOrder = null;
+          state.paymentNotice = null;
+        }
+      }
+    }
+    if (myN.status === 'fulfilled' && Array.isArray(myN.value)) {
+      state.notifications = myN.value;
+    }
+    persist();
+    if (canSafelyBackgroundRender()) render();
+  } catch {}
+}
+
 // Initial boot and background live sync
 async function init() {
+  await initSecureTokenStorage();
+  if (isNativeApp() && !tokenStorage.get() && !tokenStorage.getRefresh()) {
+    state.signedIn = false;
+  }
+
   applyRouteFromLocation();
   if(window.location.hash === '#admin' && state.user?.role === 'admin' && state.signedIn){
     state.view = 'admin';
@@ -6552,10 +6849,46 @@ async function init() {
     loadPartnerData();
   }
   render();
+
+  void initNativeShell({
+    onBackButton: handleNativeBackButton,
+    onExitHint: () => toast('Press back again to exit GlamGo'),
+    onDeepLink: applyDeepLinkRoute,
+    onNetworkChange: connected => {
+      const wasOffline = state.isOffline;
+      state.isOffline = !connected;
+      if (!connected && !nativePaymentInFlight) {
+        state.checkoutBusy = false;
+        state.bookingBusy = false;
+      }
+      if (connected && (wasOffline || Object.values(state.catalogErrors || {}).some(Boolean))) {
+        void loadCatalogFeeds();
+      }
+      if (canSafelyBackgroundRender()) render();
+    },
+    onAppResume: () => {
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+      state.isOffline = !online;
+      if (!nativePaymentInFlight) {
+        state.checkoutBusy = false;
+        state.bookingBusy = false;
+      }
+      void reconcileMobileStateOnResume();
+      if (online && Object.values(state.catalogErrors || {}).some(Boolean)) {
+        void loadCatalogFeeds();
+      }
+    },
+  });
+
+  if (typeof window !== 'undefined' && !isNativeApp()) {
+    window.addEventListener('offline', () => { state.isOffline = true; if (canSafelyBackgroundRender()) render(); });
+    window.addEventListener('online', () => { state.isOffline = false; void loadCatalogFeeds(); if (canSafelyBackgroundRender()) render(); });
+  }
+
   requestLiveLocation({ silent: true });
   try {
     const hydrateSession = async () => {
-      if (!tokenStorage.get()) return;
+      if (!tokenStorage.get() && !tokenStorage.getRefresh()) return;
       try {
         const me = await apiGetMe();
         state.user = { id: me.id, name: me.name, email: me.email, phone: me.phone, role: me.role };
@@ -6583,9 +6916,12 @@ async function init() {
           }
           await loadAdminData();
         }
-      } catch {
-        tokenStorage.remove();
-        state.signedIn = false;
+      } catch (sessionErr) {
+        if (!sessionErr?.isNetworkError) {
+          tokenStorage.remove();
+          tokenStorage.removeRefresh();
+          state.signedIn = false;
+        }
       }
       if (canSafelyBackgroundRender()) render();
     };
@@ -6594,6 +6930,8 @@ async function init() {
     if (canSafelyBackgroundRender()) render();
   } catch (err) {
     console.warn('[GlamGo] Live sync initialization notice:', err);
+  } finally {
+    void hideNativeSplash();
   }
 }
 

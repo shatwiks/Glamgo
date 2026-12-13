@@ -8684,3 +8684,101 @@ body.modal-open .floating-concierge-dock {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Native Capacitor Mobile App Safe-Area, Offline & Keyboard Support */
+.offline-status-banner {
+  position: sticky;
+  top: 0;
+  z-index: 4200;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+  background: #2c241d;
+  color: #f7f4ef;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.offline-retry-btn {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 169, 110, 0.7);
+  background: transparent;
+  color: #f7f4ef;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+body.is-native-app header.site-header,
+body.is-native-app .public-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+body.is-native-app .mobile-bottom {
+  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+}
+
+body.is-native-app main,
+body.is-native-app .account-page,
+body.is-native-app .partner-page,
+body.is-native-app .checkout-page {
+  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+
+body.is-native-app.keyboard-open .mobile-bottom,
+body.is-native-app.keyboard-open .floating-concierge-dock {
+  display: none !important;
+}
+
+.native-doc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5200;
+  background: rgba(18, 16, 14, 0.88);
+  display: flex;
+  flex-direction: column;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  gap: 12px;
+}
+
+.native-doc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #f7f4ef;
+  font-size: 14px;
+}
+
+.native-doc-close {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #f7f4ef;
+  font-weight: 600;
+}
+
+.native-doc-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #171513;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.native-doc-frame img,
+.native-doc-frame iframe {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border: 0;
+}

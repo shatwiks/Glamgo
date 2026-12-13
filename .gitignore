@@ -46,3 +46,19 @@ backups/
 # SQLite Databases
 *.db
 *.sqlite3
+
+# Mobile / Capacitor Local Build Artifacts & Signing Credentials
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/captures/
+android/keystore/
+android/keystore.properties
+ios/App/Pods/
+ios/DerivedData/
+*.jks
+*.keystore
+*.mobileprovision
+.env.mobile.local
+.env.mobile.*.local
