@@ -55,6 +55,11 @@ const config = {
       backgroundColor: '#F7F4EF',
       overlaysWebView: false,
     },
+    SystemBars: {
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+      hidden: false,
+    },
     Keyboard: {
       resize: 'native',
       resizeOnFullScreen: true,

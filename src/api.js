@@ -15,7 +15,7 @@ function resolveApiBase() {
 }
 
 const API_BASE = resolveApiBase();
-const DEFAULT_API_TIMEOUT_MS = 15000;
+const DEFAULT_API_TIMEOUT_MS = 45000;
 
 export const tokenStorage = {
   get: () => secureTokenStorage.get(),

@@ -5653,6 +5653,12 @@ summary:focus-visible {
   min-height: 0;
   height: 100%;
   background: transparent !important;
+  outline: none;
+}
+
+.search-input input:focus,
+.search-input input:focus-visible {
+  outline: none;
 }
 
 .search-clear-btn {
@@ -8713,20 +8719,41 @@ body.modal-open .floating-concierge-dock {
   cursor: pointer;
 }
 
-body.is-native-app header.site-header,
-body.is-native-app .public-header {
-  padding-top: env(safe-area-inset-top, 0px);
+body.is-native-app::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  background: #f7f4ef;
+  z-index: 4500;
+  pointer-events: none;
+}
+
+body.is-native-app.theme-men::before {
+  background: #1e2d28;
+}
+
+body.is-native-app #app {
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
 }
 
 body.is-native-app .mobile-bottom {
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+@media (max-width: 700px) {
+  body.is-native-app .floating-concierge-dock {
+    bottom: calc(74px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+  }
 }
 
 body.is-native-app main,
 body.is-native-app .account-page,
 body.is-native-app .partner-page,
 body.is-native-app .checkout-page {
-  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(88px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 body.is-native-app.keyboard-open .mobile-bottom,

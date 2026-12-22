@@ -4,6 +4,36 @@
 
 ---
 
+## Prompt Entry — `2026-12-22`: Fix Capacitor Cold-Start Timeout & Android 15/16 Status Bar Overlap
+
+**Objective & Timestamp:** Fix two real-device Capacitor issues reported via Android screenshot (`2026-12-22T21:41+05:30`): (1) initial catalog fetches aborting at `15s` during Render free-tier cold start (`27.7s` observed wake-up), showing *"Home treatments catalog unavailable"*, and (2) Android 15/16 status bar icons overlapping scrolled category cards. Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/api.js`: Increased `DEFAULT_API_TIMEOUT_MS` from `15000` to `45000` so mobile launches wait cleanly through Render free-tier cold starts.
+- `scripts/prepare-mobile-config.mjs`, `capacitor.config.json`: Added Capacitor 8 `SystemBars` config (`insetsHandling: 'css'`, `initialViewportFitValueHint: 'cover'`, `hidden: false`).
+- `styles.css`: Replaced non-matching `header.site-header` safe-area selector with fixed `body.is-native-app::before` status-bar scrim (`#f7f4ef` Women / `#1e2d28` Men), `body.is-native-app #app` top inset padding, and `var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))` bottom spacing.
+
+### Verification Results
+- Live Render probe (`https://glamgo-backend-lqn6.onrender.com/api/v1/catalog/services?city=Bengaluru`): First cold request timed out at `60s`; wake-up retry returned `HTTP 200` with all `16` services in `27.7s`; subsequent health check returned `HTTP 200` in `1.15s`.
+- `npm run cap:config && npm run build && npx cap sync android`: **Succeeded** (`vite v7.3.7`, `49 modules transformed`, `2.17s`).
+- `.\gradlew.bat assembleRelease --no-daemon`: **BUILD SUCCESSFUL** (`486 actionable tasks: 40 executed, 446 up-to-date`, `2m 10s`), producing signed `android/app/build/outputs/apk/release/app-release.apk` and `GlamGo-tester.apk` (`8,807,195 bytes`, verified with `apksigner.bat`).
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`275.79ms`).
+
+---
+
+## Prompt Entry — `2026-12-22`: Remove Extra Brown Focus Rectangle Inside Search Input
+
+**Objective & Timestamp:** Remove the overhanging inner brown `outline` drawn on `#global-search` inside `.search-input` (`2026-12-22T21:36+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `styles.css`: Added `outline: none;` to `.search-input input`, `.search-input input:focus`, and `.search-input input:focus-visible` to override the global `input:focus-visible { outline: 2px solid var(--terracotta-deep); outline-offset: 2px; }` rule inside the bordered `.search-input` wrapper.
+
+### Verification Results
+- Live browser check at `http://127.0.0.1:5173/#home` (`390×844`): Focused `#global-search` via both click and keyboard `Tab`; confirmed no inner brown outline appears inside `.search-input`.
+- `npm run build`: **Succeeded** (`vite v7.3.7`, `49 modules transformed`, `4.58s`).
+
+---
+
 ## Prompt Entry — `2026-12-13`: Signed Tester Android APK Setup & Download Link Support
 
 **Objective & Timestamp:** Configure conditional Android release signing (`keystore.properties`), add optional `VITE_ANDROID_APK_URL` / store URL support to the website's **Get App** modal, generate a local gitignored tester signing keystore, and compile & verify the signed tester APK (`2026-12-13T21:45+05:30`). Changes kept local on `release/54ba3db` until explicit push approval; no keystore files or passwords committed or recorded.
