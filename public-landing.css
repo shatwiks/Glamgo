@@ -28,10 +28,11 @@
 
 /* Header */
 .public-header {
-  height: 76px;
+  min-height: 76px;
+  height: auto;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 0 clamp(20px, 4vw, 64px);
+  padding: calc(10px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) clamp(20px, 4vw, 64px) 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;

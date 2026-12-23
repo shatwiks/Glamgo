@@ -1,0 +1,3021 @@
+/* ==========================================================================
+   GlamGo Stitch Native Mobile Design System (Screens 01–33)
+   Scoped to smartphone viewports (<= 768px) & Capacitor native apps.
+   Desktop web (> 768px) stays cleanly unaffected.
+   ========================================================================== */
+
+:root {
+  --st-canvas: #F7F4EF;
+  --st-surface: #FFFFFF;
+  --st-subtle: #EFEAE1;
+  --st-ink: #1E1C1A;
+  --st-ink-2: #665E55;
+  --st-ink-muted: #8C8279;
+  --st-accent: #B86B52;
+  --st-accent-deep: #9B523B;
+  --st-gold: #C5A059;
+  --st-accent-soft: #F4E8E2;
+  --st-verified: #3D634C;
+  --st-verified-bg: #EAF1EC;
+  --st-warning: #B56B27;
+  --st-error: #B53B3B;
+  --st-hairline: #E5DDD2;
+  --st-handle: #D6CEC3;
+  --st-men-primary: #1E2D28;
+  --st-men-surface: #F4F7F5;
+  --st-men-border: #D8E2DC;
+  --st-men-amber: #FBC27D;
+  --st-men-cream: #FCF8D5;
+  --st-radius-btn: 10px;
+  --st-radius-card: 12px;
+  --st-radius-sheet: 20px;
+}
+
+body.theme-men {
+  --st-canvas: #F4F7F5;
+  --st-subtle: #E8EFEA;
+  --st-ink: #1E2D28;
+  --st-ink-2: #4E6359;
+  --st-hairline: #D8E2DC;
+}
+
+/* Native/Mobile Stitch Shell Chrome Visibility */
+body.st-mobile-shell .site-shell > header.header,
+body.st-mobile-shell footer.footer,
+body.st-mobile-shell .app-download-banner,
+body.st-mobile-shell .mobile-bottom {
+  display: none !important;
+}
+
+body.st-mobile-shell {
+  background: var(--st-canvas);
+  color: var(--st-ink);
+  font-family: var(--sans);
+}
+
+.st-shell {
+  min-height: 100vh;
+  background: var(--st-canvas);
+  padding-bottom: calc(118px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+.st-pillar-img,
+.st-hero-media,
+.st-spec-photo,
+.st-ritual-img,
+.st-row-thumb,
+.st-card-media,
+.st-salon-hero-media,
+.st-shop-banner,
+.st-onboard-hero {
+  position: relative;
+  display: block;
+}
+
+.st-pillar-img > img,
+.st-hero-media > img,
+.st-spec-photo > img,
+.st-ritual-img > img,
+.st-row-thumb > img,
+.st-card-media > img,
+.st-salon-hero-media > img,
+.st-shop-banner > img,
+.st-onboard-hero > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.st-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Top Bar (Screens 06, 09, 12) */
+.st-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--st-canvas);
+  padding: calc(12px + var(--st-safe-top, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))) 18px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-bottom: 1px solid rgba(229, 221, 210, 0.55);
+}
+
+.st-topbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-ink);
+  max-width: 175px;
+  min-height: 36px;
+}
+
+.st-loc-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-loc-pill svg {
+  color: var(--st-accent);
+  flex-shrink: 0;
+}
+
+body.theme-men .st-loc-pill svg {
+  color: var(--st-men-primary);
+}
+
+.st-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.st-aud-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--st-subtle);
+  border: 1px solid var(--st-hairline);
+}
+
+.st-aud-btn {
+  border: 0;
+  background: transparent;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--st-ink-2);
+  line-height: 1.2;
+}
+
+.st-aud-btn.active {
+  background: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--st-ink);
+  flex-shrink: 0;
+}
+
+.st-icon-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-icon-dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--st-accent);
+  border: 1.5px solid var(--st-surface);
+}
+
+/* Search Pill Bar */
+.st-search-pill {
+  width: 100%;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 0 6px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--st-ink-2);
+  font-size: 13px;
+  text-align: left;
+}
+
+.st-search-pill:focus-within {
+  border-color: var(--st-ink);
+}
+
+.st-search-pill-main {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--st-ink-2);
+  font-size: 13px;
+  text-align: left;
+  padding: 0;
+}
+
+.st-search-pill-main:focus,
+.st-search-pill-main:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.st-search-pill-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-filter-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--st-subtle);
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--st-ink);
+  flex-shrink: 0;
+}
+
+/* Content Padding & Section Heads */
+.st-body {
+  padding: 14px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.st-sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.st-sec-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 22px;
+  line-height: 1.18;
+  font-weight: 600;
+  color: var(--st-ink);
+}
+
+.st-sec-link {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px 0;
+}
+
+.st-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--st-ink-2);
+}
+
+/* Out-of-city Notice Card (Screen 32) */
+.st-city-notice {
+  background: #FFF9F2;
+  border: 1px solid #EBD7C0;
+  border-radius: var(--st-radius-card);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-city-notice p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--st-ink);
+}
+
+.st-city-switch-btn {
+  border: 0;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 8px 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 3-Column Pillar Cards (Screen 06) */
+.st-pillars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-pillar-card {
+  border: 1px solid var(--st-hairline);
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-pillar-img {
+  position: relative;
+  aspect-ratio: 4 / 3.4;
+  width: 100%;
+  overflow: hidden;
+  background: var(--st-subtle);
+}
+
+.st-pillar-icon {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--st-ink);
+}
+
+.st-pillar-copy {
+  padding: 8px 9px 10px;
+}
+
+.st-pillar-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--st-ink);
+  line-height: 1.25;
+}
+
+.st-pillar-copy span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--st-ink-2);
+  margin-top: 2px;
+}
+
+/* Featured Editorial Hero Card (Screen 06 Women & Screen 12 Men) */
+.st-hero-card {
+  border-radius: var(--st-radius-card);
+  overflow: hidden;
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+}
+
+.st-hero-media {
+  position: relative;
+  aspect-ratio: 4 / 3.2;
+  background: #1E1C1A;
+  overflow: hidden;
+}
+
+.st-hero-media::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(18, 16, 14, 0.08) 20%, rgba(18, 16, 14, 0.82) 100%);
+}
+
+body.theme-men .st-hero-media::after {
+  background: linear-gradient(180deg, rgba(20, 35, 28, 0.25) 15%, rgba(20, 35, 28, 0.9) 100%);
+}
+
+.st-hero-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(234, 241, 236, 0.94);
+  color: var(--st-verified);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.st-hero-overlay {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 2;
+  color: #FFFFFF;
+}
+
+.st-hero-overlay .st-eyebrow {
+  color: rgba(255, 255, 255, 0.82);
+  display: block;
+  margin-bottom: 4px;
+}
+
+body.theme-men .st-hero-overlay .st-eyebrow {
+  color: var(--st-men-amber);
+}
+
+.st-hero-overlay h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 27px;
+  line-height: 1.1;
+  font-weight: 500;
+  color: #FFFFFF;
+}
+
+.st-hero-overlay h1 em {
+  font-style: italic;
+}
+
+.st-hero-men-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-hero-men-bar span {
+  font-size: 11px;
+  color: rgba(244, 247, 245, 0.88);
+}
+
+.st-amber-pill {
+  border: 0;
+  border-radius: 999px;
+  background: var(--st-men-amber);
+  color: var(--st-men-primary);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 14px;
+}
+
+.st-hero-foot {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-hero-price {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.st-hero-price strong {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--st-ink);
+}
+
+.st-hero-price span {
+  font-size: 12px;
+  color: var(--st-ink-2);
+}
+
+.st-circle-cta {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Horizontal Scroll Carousels (Specialists & Men Rituals) */
+.st-hscroll {
+  display: flex;
+  gap: 11px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.st-hscroll::-webkit-scrollbar {
+  display: none;
+}
+
+.st-spec-card {
+  width: 146px;
+  flex-shrink: 0;
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 9px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.st-spec-photo {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--st-subtle);
+}
+
+.st-spec-card strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--st-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-spec-card small {
+  display: block;
+  font-size: 11px;
+  color: var(--st-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-spec-price {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--st-ink);
+}
+
+.st-ritual-card {
+  width: 224px;
+  flex-shrink: 0;
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-ritual-img {
+  aspect-ratio: 16 / 10;
+  background: var(--st-subtle);
+}
+
+.st-ritual-body {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.st-ritual-body small {
+  font-size: 11px;
+  color: var(--st-ink-2);
+}
+
+.st-ritual-body strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--st-ink);
+  line-height: 1.3;
+}
+
+.st-ritual-foot {
+  margin-top: auto;
+  padding-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.st-pill-cta {
+  border: 0;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  padding: 6px 13px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.st-pill-outline {
+  border: 1px solid var(--st-hairline);
+  border-radius: 999px;
+  background: var(--st-surface);
+  color: var(--st-ink);
+  padding: 6px 13px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Compact Horizontal Salon / Specialist Row Cards */
+.st-row-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 11px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+.st-row-thumb {
+  width: 68px;
+  height: 64px;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--st-subtle);
+}
+
+.st-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.st-row-info strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--st-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-row-info small {
+  font-size: 11.5px;
+  color: var(--st-ink-2);
+}
+
+.st-sage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--st-verified-bg);
+  color: var(--st-verified);
+  font-size: 10.5px;
+  font-weight: 700;
+  width: fit-content;
+}
+
+/* Explore Sub-Nav, Hygiene Bar & Category Pills (Screen 07 & 08) */
+.st-explore-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-seg-pill {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--st-subtle);
+  border: 1px solid var(--st-hairline);
+}
+
+.st-seg-btn {
+  border: 0;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-ink-2);
+}
+
+.st-seg-btn.active {
+  background: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-hygiene-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--st-verified-bg);
+  color: var(--st-verified);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.st-cat-pills {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.st-cat-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.st-cat-pill {
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  color: var(--st-ink);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.st-cat-pill.active {
+  background: var(--st-ink);
+  border-color: var(--st-ink);
+  color: #FFFFFF;
+}
+
+/* 2-Column Editorial Service & Product Grid (Screens 07, 09, 13) */
+.st-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.st-card {
+  position: relative;
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-card-media {
+  position: relative;
+  aspect-ratio: 4 / 4.6;
+  background: var(--st-subtle);
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.st-card-tag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(30, 28, 26, 0.85);
+  color: #FFFFFF;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+body.theme-men .st-card-tag {
+  background: rgba(30, 45, 40, 0.92);
+  color: var(--st-men-amber);
+}
+
+.st-heart-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--st-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-heart-btn.saved {
+  color: var(--st-accent-deep);
+}
+
+.st-card-body {
+  padding: 10px 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.st-card-brand {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--st-ink-2);
+}
+
+.st-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.28;
+  color: var(--st-ink);
+}
+
+.st-card-meta {
+  font-size: 11px;
+  color: var(--st-ink-2);
+}
+
+.st-shade-dots {
+  display: flex;
+  gap: 5px;
+  margin: 2px 0;
+}
+
+.st-shade-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(30, 28, 26, 0.18);
+}
+
+.st-card-foot {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.st-price-stack {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.st-price-stack strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--st-ink);
+}
+
+.st-price-stack s {
+  font-size: 11px;
+  color: var(--st-ink-muted);
+}
+
+.st-add-mini {
+  border: 0;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* How At-Home Works Dark Strip (Screen 07) */
+.st-how-dark {
+  border-radius: var(--st-radius-card);
+  background: #1E1C1A;
+  color: #F7F4EF;
+  padding: 16px 14px;
+}
+
+body.theme-men .st-how-dark {
+  background: var(--st-men-primary);
+}
+
+.st-how-dark .st-eyebrow {
+  color: #C5A059;
+  display: block;
+  margin-bottom: 12px;
+}
+
+.st-how-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  text-align: center;
+}
+
+.st-how-steps b {
+  display: block;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 500;
+  color: #FFFFFF;
+}
+
+.st-how-steps span {
+  display: block;
+  font-size: 11px;
+  color: #D8CFC2;
+  margin-top: 2px;
+}
+
+/* Large Featured Salon Card (Screen 08 & 13) */
+.st-salon-hero-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-salon-hero-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: var(--st-subtle);
+  overflow: hidden;
+}
+
+.st-slot-badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(234, 241, 236, 0.95);
+  color: var(--st-verified);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.st-salon-hero-body {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.st-salon-hero-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st-salon-hero-top h3 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--st-ink);
+}
+
+.st-salon-hero-foot {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Beauty Store Featured Banner (Screen 09) */
+.st-shop-banner {
+  position: relative;
+  border-radius: var(--st-radius-card);
+  overflow: hidden;
+  aspect-ratio: 16 / 9.5;
+  background: #1E1C1A;
+}
+
+.st-shop-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(18, 16, 14, 0.05) 30%, rgba(18, 16, 14, 0.82) 100%);
+}
+
+.st-shop-banner-copy {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 13px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-shop-banner-copy h2 {
+  margin: 3px 0 0;
+  font-family: var(--serif);
+  font-size: 22px;
+  line-height: 1.15;
+  color: #FFFFFF;
+}
+
+.st-white-pill {
+  border: 0;
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: #1E1C1A;
+  padding: 7px 13px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Stitch 5-Tab Bottom Navigation Bar (DESIGN.md) */
+.st-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 120;
+  background: #FFFFFF;
+  border-top: 1px solid var(--st-hairline);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 8px 6px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+body.keyboard-open .st-bottom-nav {
+  display: none !important;
+}
+
+.st-nav-item {
+  position: relative;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--st-ink-muted);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+
+.st-nav-item.active {
+  color: var(--st-ink);
+  font-weight: 700;
+}
+
+.st-nav-badge {
+  position: absolute;
+  top: -2px;
+  right: calc(50% - 18px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Stitch Onboarding (Screens 02 & 03) */
+.st-onboard {
+  min-height: 100vh;
+  background: var(--st-canvas);
+  display: flex;
+  flex-direction: column;
+}
+
+.st-onboard-hero {
+  position: relative;
+  height: 56vh;
+  min-height: 360px;
+  max-height: 480px;
+  overflow: hidden;
+}
+
+.st-onboard-hero::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 45%;
+  background: linear-gradient(180deg, rgba(247, 244, 239, 0) 0%, #F7F4EF 100%);
+}
+
+.st-skip-pill {
+  position: absolute;
+  top: calc(14px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+  right: 16px;
+  z-index: 3;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(30, 28, 26, 0.56);
+  color: #FFFFFF;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.st-onboard-body {
+  flex: 1;
+  padding: 8px 22px calc(24px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.st-onboard-body h1 {
+  margin: 0 0 10px;
+  font-family: var(--serif);
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 500;
+  color: #1E1C1A;
+}
+
+.st-onboard-body h1 em {
+  color: var(--st-accent);
+  font-style: italic;
+}
+
+.st-onboard-body p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--st-ink-2);
+}
+
+.st-progress-bars {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.st-progress-bars span {
+  height: 3px;
+  border-radius: 99px;
+  background: var(--st-hairline);
+}
+
+.st-progress-bars span.active {
+  background: var(--st-accent);
+}
+
+.st-primary-btn {
+  width: 100%;
+  height: 50px;
+  border: 0;
+  border-radius: var(--st-radius-btn);
+  background: var(--st-ink);
+  color: #FFFFFF;
+  font-size: 15px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Stitch Appointment Arrival Safety OTP Card (Screen 20) */
+.st-otp-card {
+  border-radius: var(--st-radius-card);
+  background: #1E1C1A;
+  color: #F7F4EF;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-otp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #C5A059;
+  font-weight: 700;
+}
+
+.st-otp-digits {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-otp-digit {
+  height: 54px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  color: #1E1C1A;
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Stitch Profile & Bookings Mobile Hub (Screens 23–29) */
+.st-profile-hero {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.st-avatar-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-wallet-banner {
+  border-radius: var(--st-radius-card);
+  background: linear-gradient(135deg, #1E1C1A 0%, #342B24 100%);
+  color: #F7F4EF;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-wallet-banner .st-eyebrow {
+  color: #C5A059;
+}
+
+.st-wallet-banner strong {
+  display: block;
+  font-size: 24px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.st-menu-list {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-menu-row {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--st-hairline);
+  background: transparent;
+  padding: 14px 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  color: var(--st-ink);
+}
+
+.st-menu-row:last-child {
+  border-bottom: 0;
+}
+
+.st-menu-row-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.st-menu-row-left strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.st-menu-row-left small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--st-ink-2);
+}
+
+html.modal-open,
+body.modal-open {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+
+body.st-mobile-shell .modal-backdrop,
+body.st-mobile-shell .filter-drawer-backdrop {
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+body.st-mobile-shell .modal,
+body.st-mobile-shell .booking-step,
+body.st-mobile-shell .filter-drawer,
+body.st-mobile-shell .filter-drawer-body,
+body.st-mobile-shell .st-ai-overlay,
+body.st-mobile-shell .st-ai-messages {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Native Bottom-Sheet Polish on Existing Modals, Details, Cart, Checkout, Partner, Admin */
+@media (max-width: 768px) {
+  body.st-mobile-shell .modal-backdrop {
+    z-index: 440 !important;
+    align-items: flex-end;
+    padding: 0;
+    background: rgba(24, 21, 18, 0.52);
+  }
+
+  body.st-mobile-shell .modal {
+    z-index: 441 !important;
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: var(--st-radius-sheet) var(--st-radius-sheet) 0 0;
+    border: 0;
+    border-top: 1px solid var(--st-hairline);
+    background: var(--st-canvas);
+    padding: 16px 18px calc(22px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+    margin: 0;
+  }
+
+  body.st-mobile-shell .modal.booking-modal {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 0;
+  }
+
+  body.st-mobile-shell .modal::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--st-handle);
+    margin: -2px auto 12px;
+    flex-shrink: 0;
+  }
+
+  body.st-mobile-shell .modal-close {
+    position: sticky;
+    top: 0;
+    float: right;
+    z-index: 10;
+    margin-top: -4px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 999px;
+    background: var(--st-surface);
+    border: 1px solid var(--st-hairline);
+    box-shadow: 0 2px 8px rgba(30, 28, 26, 0.08);
+  }
+
+  body.st-mobile-shell .modal.booking-modal .modal-close {
+    position: absolute;
+    float: none;
+    top: 10px;
+    right: 12px;
+    margin-top: 0;
+  }
+
+  body.st-mobile-shell .account-title,
+  body.st-mobile-shell .account-sidebar,
+  body.st-mobile-shell .account-hero,
+  body.st-mobile-shell .account-tabs,
+  body.st-mobile-shell .account-nav {
+    display: none !important;
+  }
+
+  body.st-splash-active,
+  body.st-splash-active #app {
+    background: #1E1C1A !important;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+
+  body.st-mobile-shell .account-layout {
+    grid-template-columns: 1fr !important;
+    gap: 14px !important;
+  }
+
+  body.st-mobile-shell .partner-header .wordmark,
+  body.st-mobile-shell .partner-top .wordmark,
+  body.st-mobile-shell .admin-header .wordmark {
+    display: none !important;
+  }
+
+  body.st-mobile-shell .partner-header,
+  body.st-mobile-shell .partner-top {
+    padding: 12px 16px !important;
+    background: var(--st-canvas) !important;
+    color: var(--st-ink) !important;
+  }
+
+  body.st-mobile-shell .partner-role-tabs,
+  body.st-mobile-shell .partner-tabs {
+    padding: 0 14px 8px !important;
+    overflow-x: auto;
+    gap: 6px;
+  }
+
+  body.st-mobile-shell .toast.toast-error {
+    background: #2C1A18 !important;
+    color: #FFF4F2 !important;
+    border-left: 3px solid #D95B5B;
+  }
+
+  body.st-mobile-shell .modal-head h2 {
+    font-size: 24px;
+    margin-bottom: 4px;
+  }
+
+  body.st-mobile-shell .modal-head > p:last-child {
+    margin-bottom: 12px;
+  }
+
+  body.st-mobile-shell .booking-progress {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+  }
+
+  body.st-mobile-shell .booking-progress span {
+    font-size: 10.5px !important;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  body.st-mobile-shell .booking-progress b {
+    width: 20px;
+    height: 20px;
+    font-size: 10px !important;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  body.st-mobile-shell .booking-step {
+    flex: 1;
+    overflow-y: auto;
+    max-height: none !important;
+    padding: 4px 2px 14px;
+  }
+
+  body.st-mobile-shell .booking-step h3 {
+    font-family: var(--serif);
+    font-size: 21px;
+    margin: 0 0 6px;
+  }
+
+  body.st-mobile-shell .booking-options {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  body.st-mobile-shell .booking-options > button {
+    border-radius: var(--st-radius-card);
+    border: 1px solid var(--st-hairline);
+    background: var(--st-surface);
+    padding: 12px 14px;
+    min-height: 54px;
+  }
+
+  body.st-mobile-shell .booking-options > button.selected {
+    border: 1.5px solid var(--st-ink);
+    background: var(--st-accent-soft);
+  }
+
+  body.st-mobile-shell .date-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  body.st-mobile-shell .date-grid button {
+    border-radius: var(--st-radius-card);
+    border: 1px solid var(--st-hairline);
+    background: var(--st-surface);
+    padding: 10px 6px;
+    min-height: 62px;
+  }
+
+  body.st-mobile-shell .date-grid button.selected {
+    background: var(--st-ink);
+    border-color: var(--st-ink);
+    color: #FFFFFF;
+  }
+
+  body.st-mobile-shell .date-grid button.selected span,
+  body.st-mobile-shell .date-grid button.selected strong,
+  body.st-mobile-shell .date-grid button.selected small {
+    color: #FFFFFF;
+  }
+
+  body.st-mobile-shell .time-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  body.st-mobile-shell .time-grid button {
+    border-radius: var(--st-radius-btn);
+    border: 1px solid var(--st-hairline);
+    background: var(--st-surface);
+    padding: 11px 10px;
+    min-height: 44px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  body.st-mobile-shell .time-grid button.selected {
+    background: var(--st-accent-soft);
+    border: 1.5px solid var(--st-accent);
+    color: var(--st-ink);
+  }
+
+  body.st-mobile-shell .booking-review {
+    border-radius: var(--st-radius-card);
+    background: var(--st-surface);
+    border: 1px solid var(--st-hairline);
+    padding: 4px 14px;
+  }
+
+  body.st-mobile-shell .booking-footer {
+    flex-shrink: 0;
+    background: var(--st-surface);
+    border-top: 1px solid var(--st-hairline);
+    margin: 0 -18px;
+    padding: 12px 18px calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  body.st-mobile-shell .booking-footer .btn {
+    min-height: 46px;
+    border-radius: var(--st-radius-btn);
+  }
+
+  body.st-mobile-shell .booking-footer .btn-primary {
+    flex: 1;
+  }
+
+  body.st-mobile-shell .cart-page,
+  body.st-mobile-shell .checkout-page,
+  body.st-mobile-shell .tracking-page,
+  body.st-mobile-shell .detail-page,
+  body.st-mobile-shell .salon-detail-v2,
+  body.st-mobile-shell .account-page,
+  body.st-mobile-shell .success-page {
+    padding-top: 14px;
+    padding-left: 18px;
+    padding-right: 18px;
+    padding-bottom: calc(96px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  body.st-mobile-shell .cart-item,
+  body.st-mobile-shell .order-summary,
+  body.st-mobile-shell .history-card,
+  body.st-mobile-shell .address-card,
+  body.st-mobile-shell .coupon-card,
+  body.st-mobile-shell .checkout-section,
+  body.st-mobile-shell .account-block,
+  body.st-mobile-shell .salon-v2-visit-card,
+  body.st-mobile-shell .salon-v2-cat-card,
+  body.st-mobile-shell .dash-card,
+  body.st-mobile-shell .dash-panel {
+    border-radius: var(--st-radius-card);
+    border-color: var(--st-hairline);
+    background: var(--st-surface);
+  }
+
+  body.st-mobile-shell .btn,
+  body.st-mobile-shell .btn-primary,
+  body.st-mobile-shell .btn-outline {
+    border-radius: var(--st-radius-btn);
+  }
+
+  body.st-mobile-shell .filter-drawer-backdrop {
+    z-index: 420 !important;
+    background: rgba(24, 21, 18, 0.52) !important;
+  }
+
+  body.st-mobile-shell .filter-drawer {
+    z-index: 430 !important;
+    border-radius: var(--st-radius-sheet) var(--st-radius-sheet) 0 0 !important;
+    background: var(--st-canvas) !important;
+    opacity: 1 !important;
+    animation: none !important;
+    max-height: 86dvh;
+    overflow: hidden;
+  }
+
+  body.st-mobile-shell .filter-drawer-head {
+    background: var(--st-surface) !important;
+    padding: 16px 18px 14px !important;
+  }
+
+  body.st-mobile-shell .filter-drawer-body {
+    background: var(--st-canvas) !important;
+  }
+
+  body.st-mobile-shell .filter-drawer-footer {
+    background: var(--st-surface) !important;
+    padding: 12px 18px calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+  }
+
+  body.st-mobile-shell .floating-concierge-dock {
+    bottom: calc(68px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+    right: 12px !important;
+    transform: scale(0.86);
+    transform-origin: bottom right;
+    z-index: 110 !important;
+  }
+
+  body.st-mobile-shell #toast-root {
+    bottom: calc(74px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+    z-index: 500 !important;
+  }
+
+  body.st-mobile-shell .auth-page {
+    background: var(--st-canvas);
+    padding: 20px 18px calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  body.st-mobile-shell .auth-card {
+    border-radius: var(--st-radius-card);
+    border: 1px solid var(--st-hairline);
+    background: var(--st-surface);
+  }
+}
+
+/* ==========================================================================
+   Exact Stitch Screens 01, 02, 03, 04, 10, 11, 14, 15, 16, 18, 20, 22, 26, 28, 29, 31, 33
+   ========================================================================== */
+
+/* 01 · Deep Espresso Splash Screen */
+.st-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #1E1C1A;
+  color: #F7F4EF;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(28px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 24px calc(28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.st-splash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, rgba(158, 99, 77, 0.16) 0%, rgba(24, 21, 18, 0) 62%);
+}
+
+.st-splash::after {
+  content: '';
+  position: absolute;
+  inset: calc(14px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 14px calc(14px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  border-radius: 24px;
+  border: 1px solid rgba(247, 244, 239, 0.10);
+  pointer-events: none;
+}
+
+.st-splash-center {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.st-splash-monogram {
+  width: 68px;
+  height: 68px;
+  border-radius: 999px;
+  border: 1px solid rgba(184, 107, 82, 0.48);
+  background: rgba(184, 107, 82, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 22px;
+  font-family: var(--serif);
+  font-size: 36px;
+  font-weight: 500;
+  color: #C4836B;
+}
+
+.st-splash-logo {
+  height: 36px;
+  width: auto !important;
+  object-fit: contain !important;
+}
+
+.st-splash-rule {
+  width: 34px;
+  height: 1px;
+  background: rgba(184, 107, 82, 0.65);
+  margin: 18px 0;
+}
+
+.st-splash-tagline {
+  margin: 0;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+  color: rgba(247, 244, 239, 0.88);
+}
+
+.st-splash-foot {
+  position: relative;
+  z-index: 2;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(247, 244, 239, 0.6);
+  text-align: center;
+}
+
+/* 02 & 03 · Stitch Onboarding Exact Controls */
+.st-progress-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.st-progress-3 span {
+  height: 2.5px;
+  border-radius: 99px;
+  background: var(--st-hairline);
+}
+
+.st-progress-3 span.active {
+  background: var(--st-accent);
+}
+
+.st-onboard-top {
+  padding: calc(12px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 20px 10px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.st-back-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  color: var(--st-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-pref-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-pref-card {
+  border-radius: var(--st-radius-card);
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  padding: 14px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+
+.st-pref-card.active {
+  border: 1.5px solid var(--st-ink);
+  background: var(--st-accent-soft);
+}
+
+.st-pref-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.st-pref-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--st-hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+
+.st-pref-card.active .st-pref-check {
+  background: var(--st-ink);
+  border-color: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-hood-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.st-hood-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.st-hood-pill {
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--st-subtle);
+  color: var(--st-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.st-hood-pill.active {
+  background: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-city-soon-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-city-soon-card {
+  border-radius: var(--st-radius-card);
+  background: rgba(239, 234, 225, 0.72);
+  border: 1px solid var(--st-hairline);
+  padding: 11px 13px;
+  text-align: left;
+}
+
+.st-city-soon-card.active {
+  border-color: var(--st-ink);
+  background: var(--st-surface);
+}
+
+/* 04 · Stitch Auth & Mobile OTP */
+.st-auth-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--st-canvas);
+  display: flex;
+  flex-direction: column;
+  padding: calc(26px + var(--st-safe-top, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))) 20px calc(24px + var(--st-safe-bottom, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))));
+  gap: 20px;
+}
+
+.st-auth-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+}
+
+.st-auth-logo {
+  height: 24px;
+  width: auto !important;
+  object-fit: contain !important;
+}
+
+.st-auth-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--st-radius-btn);
+  background: var(--st-subtle);
+}
+
+.st-auth-seg button {
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.st-auth-seg button.active {
+  background: var(--st-surface);
+  color: var(--st-ink);
+  box-shadow: 0 1px 3px rgba(30, 28, 26, 0.08);
+}
+
+.st-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.st-input-box {
+  height: 48px;
+  border-radius: var(--st-radius-btn);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 0 14px;
+  font-size: 14px;
+  color: var(--st-ink);
+  width: 100%;
+}
+
+.st-input-box:focus {
+  outline: none;
+  border-color: var(--st-ink);
+}
+
+.st-phone-wrap {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  border-radius: var(--st-radius-btn);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-phone-prefix {
+  padding: 0 12px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  border-right: 1px solid var(--st-hairline);
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--st-ink);
+}
+
+.st-phone-wrap input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 0 12px;
+  height: 100%;
+  font-size: 14px;
+  color: var(--st-ink);
+}
+
+.st-phone-wrap input:focus {
+  outline: none;
+}
+
+.st-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--st-ink-2);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.st-or-divider::before,
+.st-or-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--st-hairline);
+}
+
+/* 10, 11, 14 · Stitch Detail Screens (Hero, Floating Bar, Hygiene Card, Swatches, Sticky Footer) */
+.st-detail-hero {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  background: var(--st-subtle);
+  overflow: hidden;
+}
+
+.st-detail-hero.rounded-bottom {
+  border-radius: 0 0 22px 22px;
+  height: 276px;
+}
+
+.st-detail-hero > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.st-detail-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 92px;
+  z-index: 1;
+  background: linear-gradient(180deg, rgba(24, 21, 18, 0.52) 0%, rgba(24, 21, 18, 0) 100%);
+}
+
+.st-detail-hero.fade-bottom::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 76px;
+  z-index: 1;
+  background: linear-gradient(0deg, var(--st-canvas) 6%, rgba(247, 244, 239, 0) 100%);
+}
+
+.st-float-nav {
+  position: absolute;
+  top: calc(12px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)));
+  left: 16px;
+  right: 16px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.st-float-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(30, 28, 26, 0.56);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(6px);
+}
+
+.st-float-circle.saved {
+  color: #F4A29E;
+}
+
+.st-photo-counter {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 4;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(30, 28, 26, 0.78);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.st-hygiene-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-verified-bg);
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-hygiene-card h2 {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--st-verified);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.st-hygiene-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--st-ink);
+}
+
+.st-hygiene-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-step-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-step-row {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--st-hairline);
+  font-size: 13.5px;
+  color: var(--st-ink);
+}
+
+.st-step-row:last-child {
+  border-bottom: 0;
+}
+
+.st-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--st-accent-soft);
+  color: var(--st-ink);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.st-salon-cat-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.st-salon-cat-btn {
+  border-radius: var(--st-radius-card);
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  color: var(--st-ink);
+  padding: 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.st-salon-cat-btn.active {
+  background: var(--st-ink);
+  border-color: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-sticky-cta {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 140;
+  background: var(--st-surface);
+  border-top: 1px solid var(--st-hairline);
+  padding: 12px 18px calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.st-swatch-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  padding: 3px;
+  border: 1.5px solid var(--st-hairline);
+  background: var(--st-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.st-swatch-circle.active {
+  border: 2px solid var(--st-ink);
+}
+
+.st-swatch-circle span {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.st-accordion {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-accordion details {
+  border-bottom: 1px solid var(--st-hairline);
+}
+
+.st-accordion details:last-child {
+  border-bottom: 0;
+}
+
+.st-accordion summary {
+  list-style: none;
+  padding: 13px 15px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--st-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.st-accordion details > div {
+  padding: 0 15px 14px;
+  font-size: 13px;
+  color: var(--st-ink-2);
+  line-height: 1.55;
+}
+
+/* 15, 16, 26 · Bag, Checkout, Confirmation & Order Tracking */
+.st-subhead {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--st-canvas);
+  border-bottom: 1px solid var(--st-hairline);
+  padding: calc(12px + var(--st-safe-top, var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))) 18px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-subhead-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.st-subhead h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--st-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-qty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--st-subtle);
+  flex-shrink: 0;
+}
+
+.st-qty-pill button {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--st-surface);
+  color: var(--st-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.st-pay-list {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  overflow: hidden;
+}
+
+.st-pay-row {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--st-hairline);
+  background: transparent;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  color: var(--st-ink);
+}
+
+.st-pay-row:last-child {
+  border-bottom: 0;
+}
+
+.st-pay-row.active {
+  background: rgba(244, 232, 226, 0.45);
+}
+
+.st-radio-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid var(--st-hairline);
+  background: var(--st-surface);
+  flex-shrink: 0;
+}
+
+.st-pay-row.active .st-radio-dot {
+  border: 4.5px solid var(--st-ink);
+}
+
+.st-confirm-seal {
+  width: 58px;
+  height: 58px;
+  border-radius: 999px;
+  background: var(--st-verified-bg);
+  color: var(--st-verified);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+}
+
+.st-kv-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 4px 14px;
+}
+
+.st-kv-row {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--st-hairline);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.st-kv-row:last-child {
+  border-bottom: 0;
+}
+
+.st-track-ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.st-track-ol li {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.st-track-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--st-subtle);
+  border: 1px solid var(--st-hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 11px;
+}
+
+.st-track-dot.done {
+  background: var(--st-verified);
+  border-color: var(--st-verified);
+  color: #FFFFFF;
+}
+
+.st-track-dot.active {
+  background: var(--st-accent-deep);
+  border-color: var(--st-accent-deep);
+  color: #FFFFFF;
+}
+
+/* 22 · Stitch Full-Screen Mobile AI Concierge */
+.st-ai-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 460;
+  background: var(--st-canvas);
+  display: flex;
+  flex-direction: column;
+}
+
+.st-ai-head {
+  padding: calc(12px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px))) 18px 12px;
+  background: var(--st-canvas);
+  border-bottom: 1px solid var(--st-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-ai-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.st-ai-bubble {
+  max-width: 88%;
+  border-radius: var(--st-radius-card);
+  padding: 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.st-ai-bubble.bot {
+  align-self: flex-start;
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  color: var(--st-ink);
+}
+
+.st-ai-bubble.user {
+  align-self: flex-end;
+  background: var(--st-ink);
+  color: #FFFFFF;
+}
+
+.st-ai-footer {
+  background: var(--st-canvas);
+  border-top: 1px solid var(--st-hairline);
+  padding: 10px 18px calc(14px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-ai-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-ai-form input {
+  flex: 1;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  padding: 0 16px;
+  font-size: 13.5px;
+  color: var(--st-ink);
+}
+
+.st-ai-form input:focus {
+  outline: none;
+  border-color: var(--st-ink);
+}
+
+.st-ai-send {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--st-ink);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* 31 & 33 · Stitch Partner & Admin Mobile KPI Headers */
+.st-kpi-dark {
+  border-radius: var(--st-radius-card);
+  background: #1E1C1A;
+  color: #F7F4EF;
+  padding: 16px 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+}
+
+.st-kpi-dark > div:nth-child(2) {
+  border-left: 1px solid rgba(247, 244, 239, 0.16);
+  border-right: 1px solid rgba(247, 244, 239, 0.16);
+}
+
+.st-kpi-dark small {
+  display: block;
+  font-size: 10.5px;
+  color: rgba(247, 244, 239, 0.72);
+}
+
+.st-kpi-dark strong {
+  display: block;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.st-kpi-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.st-kpi-card {
+  border-radius: var(--st-radius-card);
+  background: var(--st-surface);
+  border: 1px solid var(--st-hairline);
+  padding: 13px;
+}
+
+.st-kpi-card strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 700;
+  margin-top: 4px;
+  color: var(--st-ink);
+}
+
+.st-ref-box {
+  padding: 11px 14px;
+  border-radius: 10px;
+  background: var(--st-canvas);
+  border: 1px dashed rgba(30, 28, 26, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.st-wa-btn {
+  width: 100%;
+  padding: 11px;
+  border: 0;
+  border-radius: var(--st-radius-btn);
+  background: var(--st-verified);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+/* ==========================================================================
+   Universal Multi-Device Adaptive Fit (320px Compact Phones → 430px Flagships → 768px Foldables)
+   ========================================================================== */
+
+:root {
+  --st-gutter: clamp(12px, 4.2vw, 20px);
+  --st-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --st-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --st-safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --st-safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+}
+
+body.st-mobile-shell,
+body.st-mobile-shell #app,
+body.st-mobile-shell .st-shell {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: clip;
+  min-height: 100dvh;
+}
+
+body.st-mobile-shell .st-topbar,
+body.st-mobile-shell .st-subhead,
+body.st-mobile-shell .st-ai-head {
+  padding-left: calc(var(--st-gutter) + var(--st-safe-left));
+  padding-right: calc(var(--st-gutter) + var(--st-safe-right));
+}
+
+body.st-mobile-shell .st-body,
+body.st-mobile-shell .st-onboard-body,
+body.st-mobile-shell .st-auth-page,
+body.st-mobile-shell .st-ai-messages,
+body.st-mobile-shell .st-ai-footer,
+body.st-mobile-shell .st-sticky-cta {
+  padding-left: calc(var(--st-gutter) + var(--st-safe-left));
+  padding-right: calc(var(--st-gutter) + var(--st-safe-right));
+}
+
+body.st-mobile-shell .st-loc-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: min(56vw, 210px);
+}
+
+body.st-mobile-shell .st-topbar-row > *,
+body.st-mobile-shell .st-row-card > *,
+body.st-mobile-shell .st-kv-row > *,
+body.st-mobile-shell .st-sticky-cta > * {
+  min-width: 0;
+}
+
+body.st-mobile-shell .st-sec-head h2 {
+  font-size: clamp(19px, 5.4vw, 24px);
+}
+
+body.st-mobile-shell .st-hero-overlay h1 {
+  font-size: clamp(22px, 6.6vw, 30px);
+}
+
+body.st-mobile-shell .st-onboard {
+  min-height: 100dvh;
+}
+
+body.st-mobile-shell .st-onboard-hero {
+  height: clamp(250px, 50dvh, 480px) !important;
+  min-height: 0 !important;
+  max-height: 56dvh !important;
+}
+
+body.st-mobile-shell .st-onboard-body h1 {
+  font-size: clamp(26px, 8.2vw, 36px);
+}
+
+body.st-mobile-shell .st-detail-hero {
+  height: clamp(230px, 36dvh, 340px);
+}
+
+body.st-mobile-shell .st-detail-hero.rounded-bottom {
+  height: clamp(220px, 34dvh, 320px);
+}
+
+body.st-mobile-shell .st-pillars {
+  gap: clamp(7px, 2.3vw, 12px);
+}
+
+body.st-mobile-shell .st-pillar-copy {
+  padding: clamp(6px, 2vw, 9px);
+}
+
+body.st-mobile-shell .st-pillar-copy strong {
+  font-size: clamp(11.5px, 3.3vw, 13.5px);
+}
+
+body.st-mobile-shell .st-pillar-copy span {
+  font-size: clamp(9.5px, 2.7vw, 11px);
+}
+
+body.st-mobile-shell .st-grid-2 {
+  gap: clamp(8px, 3vw, 14px);
+}
+
+body.st-mobile-shell .st-card-title {
+  font-size: clamp(12.5px, 3.4vw, 14px);
+}
+
+body.st-mobile-shell .st-spec-card {
+  width: clamp(128px, 37vw, 160px);
+}
+
+body.st-mobile-shell .st-ritual-card {
+  width: clamp(196px, 58vw, 248px);
+}
+
+body.st-mobile-shell .st-salon-cat-4 {
+  gap: clamp(6px, 2vw, 10px);
+}
+
+body.st-mobile-shell .st-salon-cat-btn {
+  padding: clamp(8px, 2.4vw, 11px) 4px;
+  font-size: clamp(10.5px, 2.9vw, 12px);
+}
+
+body.st-mobile-shell .st-sticky-cta {
+  gap: clamp(8px, 2.8vw, 14px);
+}
+
+body.st-mobile-shell .st-sticky-cta .st-primary-btn,
+body.st-mobile-shell .st-sticky-cta .st-pill-outline {
+  white-space: nowrap;
+  font-size: clamp(12.5px, 3.5vw, 14px) !important;
+  padding-left: clamp(10px, 3vw, 16px) !important;
+  padding-right: clamp(10px, 3vw, 16px) !important;
+}
+
+body.st-mobile-shell .st-bottom-nav {
+  padding-left: calc(4px + var(--st-safe-left));
+  padding-right: calc(4px + var(--st-safe-right));
+}
+
+body.st-mobile-shell .st-nav-item {
+  font-size: clamp(9.5px, 2.6vw, 11px);
+}
+
+/* Compact Smartphones (iPhone SE, Galaxy A03/A14, 320px–370px wide) */
+@media (max-width: 370px) {
+  body.st-mobile-shell .st-aud-btn {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+
+  body.st-mobile-shell .st-loc-pill {
+    padding: 6px 9px;
+    font-size: 11px;
+    min-height: 34px;
+  }
+
+  body.st-mobile-shell .st-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  body.st-mobile-shell .st-pref-grid-3 {
+    gap: 7px;
+  }
+
+  body.st-mobile-shell .st-pref-card {
+    padding: 11px 8px;
+    gap: 8px;
+  }
+
+  body.st-mobile-shell .st-card-body {
+    padding: 8px 8px 9px;
+  }
+
+  body.st-mobile-shell .st-add-mini {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+
+  body.st-mobile-shell .st-price-stack strong {
+    font-size: 13px;
+  }
+
+  body.st-mobile-shell .booking-progress {
+    gap: 4px;
+    align-items: start;
+  }
+
+  body.st-mobile-shell .booking-progress span {
+    flex-direction: column;
+    justify-content: flex-start;
+    text-align: center;
+    gap: 3px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.15;
+    font-size: 9.5px !important;
+  }
+
+  body.st-mobile-shell .booking-progress b {
+    width: 18px;
+    height: 18px;
+    font-size: 9.5px !important;
+  }
+
+  body.st-mobile-shell .floating-concierge-dock {
+    transform: scale(0.78);
+    right: 8px !important;
+  }
+
+  body.st-mobile-shell .st-auth-seg button {
+    font-size: 11px;
+  }
+}
+
+/* Short Viewport Screens (iPhone SE 667px, compact Androids, split-screen) */
+@media (max-height: 700px) {
+  body.st-mobile-shell .st-onboard-hero {
+    height: 40dvh !important;
+  }
+
+  body.st-mobile-shell .st-onboard-body {
+    gap: 12px;
+  }
+
+  body.st-mobile-shell .st-detail-hero {
+    height: 215px;
+  }
+
+  body.st-mobile-shell .modal {
+    max-height: 94dvh;
+  }
+}
+
+/* Foldables & Small Tablets (540px–768px) — Balanced Responsive Grid & Centered Max Sheet Width */
+@media (min-width: 540px) and (max-width: 768px) {
+  body.st-mobile-shell .st-grid-2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  body.st-mobile-shell .st-hero-media {
+    aspect-ratio: 16 / 9;
+    max-height: 320px;
+  }
+
+  body.st-mobile-shell .st-body,
+  body.st-mobile-shell .st-topbar-row,
+  body.st-mobile-shell .st-search-pill,
+  body.st-mobile-shell .st-auth-page,
+  body.st-mobile-shell .st-onboard-body {
+    max-width: 640px;
+    margin-left: auto;
+    margin-right: auto;
+    width: 100%;
+  }
+
+  body.st-mobile-shell .modal,
+  body.st-mobile-shell .filter-drawer {
+    max-width: 560px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  body.st-mobile-shell .st-bottom-nav,
+  body.st-mobile-shell .st-sticky-cta {
+    padding-left: max(var(--st-gutter), calc((100vw - 640px) / 2));
+    padding-right: max(var(--st-gutter), calc((100vw - 640px) / 2));
+  }
+}
+
+/* Mobile Search Modal Clean Rounded Input (Zero Inner Box) */
+body.st-mobile-shell .modal .search-input {
+  border-radius: 14px;
+  border: 1px solid var(--st-hairline);
+  background: var(--st-surface);
+  height: 48px;
+  padding: 0 12px;
+}
+
+body.st-mobile-shell .modal .search-input:focus-within {
+  border-color: var(--st-ink);
+  box-shadow: 0 0 0 2px rgba(30, 28, 26, 0.08);
+}
+
+body.st-mobile-shell .modal .search-input input,
+body.st-mobile-shell .modal .search-input input:focus,
+body.st-mobile-shell .modal .search-input input:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+}
+
+/* Status Bar Safe-Area Protection on Native Android & Non-Stitch Headers */
+body.is-platform-android .header,
+body.is-native-app .header {
+  padding-top: calc(12px + var(--st-safe-top, 24px)) !important;
+  height: auto !important;
+  min-height: calc(64px + var(--st-safe-top, 24px));
+}
+
+body.is-native-app .st-splash {
+  padding-top: calc(44px + var(--st-safe-top, 24px));
+}
+
+/* Prevent empty holes while images load or fallback */
+.st-card-media,
+.st-hero-media,
+.st-salon-hero-media,
+.st-detail-hero,
+.st-pillar-img,
+.st-spec-photo,
+.st-ritual-img,
+.st-row-thumb {
+  background: var(--st-cream, #EFEAE1);
+}

@@ -4,6 +4,231 @@
 
 ---
 
+## Prompt Entry — `2026-12-24`: Full Desktop Web & Mobile App Parity for All 12 Fixes
+
+**Objective & Timestamp:** Ensure all 12 fixes work seamlessly across both **Desktop Web (`1280×800`)**, **Mobile Web**, and the **Capacitor Android App** (`2026-12-24T03:59+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/app.js`:
+  - Added animated `.gg-spinner` and `role="status" aria-live="polite"` to `catalogLoadingState` for desktop catalog loading panels.
+  - Extracted shared `renderSupportChannelsHtml()` and added a guest-accessible `state.modal === 'support'` modal so clicking **Customer support** in the desktop footer or mobile Profile Hub while logged out shows full contact details (`+91 63608 49512`, WhatsApp, `care@glamgo.in`, `8:00 AM – 9:00 PM IST`, Indiranagar Bengaluru HQ) immediately without hitting a login wall.
+  - Changed `isSearchLoading` in `state.modal === 'search'` from `searchable.length === 0` to `matched.length === 0` so typing a query while any catalog feed is still loading shows the spinner rather than flashing `"No matches"`.
+- `src/mobile/stitchViews.js`:
+  - Changed Profile Hub `Customer Support & Help` button from `data-action="account-tab" data-id="Customer support"` to `data-action="support"` so logged-out guests open the contact modal immediately.
+- `public-landing.css`:
+  - Updated `.public-header` to `min-height: 76px; height: auto;` with `padding-top: calc(10px + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))` so the brand logo clears device status bars on notched mobile web browsers and WebViews.
+- `styles.css`:
+  - Added warm cream fallback backgrounds (`background: var(--cream);`) on desktop image containers (`.product-photo`, `.salon-photo`, `.card-media`, `.hero-photo`, `.category-art`, `.experience-photo`, `.pro-photo`).
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt (`8,850,883` bytes), verified via `apksigner`, and stream-installed + launched on `10BE5424Y4000E3` (`I2220`).
+
+### Verification Results
+- **Automated Tests:** `node --test tests/*.test.mjs` — **11 passed, 0 failed** (`209.5ms`).
+- **Vite Build:** `npm run build` (`2.98s`, `dist/assets/index-DyXLe6Mc.js`).
+- **Desktop Web Verification (`http://127.0.0.1:5173/`, `1280×800`):** Verified zero inner border on focused `#global-search`, `Showing 9 of 21 results` -> `View all 21 results`, desktop `.ai-chat-drawer` zero background refresh/scroll + preserved draft `"desktop draft note"` across live AI reply + clean mid-response `New` abort/reset, desktop Forgot Password 6-digit reset screen (**0 console errors**, `maxlength="6"` truncating `"1234567890"` -> `"123456"`, 30s countdown on `#otp-resend-btn`), guest footer `Customer support` modal with zero login wall, and all desktop image frames loaded (`19/19` Shop, `13/13` Salons, `23/23` At Home). Viewport restored to `390×844`.
+- **Android Build & Deploy:** `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `2m 10s`), `apksigner.bat verify --print-certs GlamGo-tester.apk` (`CN=GlamGo Tester`).
+
+---
+
+## Prompt Entry — `2026-12-24`: 12-Point Mobile & Web Polish (Search, Logo Safe-Area, AI Chat, OTP/Reset, Support & Image Fallback)
+
+**Objective & Timestamp:** Resolve all 12 reported UX & reliability issues across the GlamGo mobile app and web frontend (`2026-12-24T03:50+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files & Fixes
+1. **Search Bar Inner Rectangle (`styles.css`, `src/styles/stitch-mobile.css`):** Removed inner focus outline, border, and box-shadow on `.search-input input` / `.st-search-pill-main` and moved the clean focus ring exclusively to `.search-input:focus-within` / `.st-search-pill:focus-within`.
+2. **Brand Logo Status Bar Clearance (`src/styles/stitch-mobile.css`, `src/mobile/native.js`):** Added `StatusBar.setOverlaysWebView({ overlay: false })`, Android 15/16 edge-to-edge safe-top fallback probe (`ensureAndroidSafeTopFallback`), `top: 0` with `padding-top: calc(12px + var(--st-safe-top))` on `.st-topbar` and `.st-subhead`, and increased top padding on `.st-auth-page` (`26px + safe-top`), `.st-auth-top`, `.st-splash`, and `.header`.
+3. **GlamGo AI No Background Page Refresh (`src/app.js`, `src/mobile/stitchScreens.js`):** Replaced full `render()` calls inside `handleAiUserMessage` and `ai-chat-reset` with targeted in-place `syncAiChatDom()` updates and guarded `canSafelyBackgroundRender()` with `state.aiChatOpen`.
+4. **AI Chat Draft Preservation (`src/app.js`, `src/mobile/stitchScreens.js`):** Kept `#ai-chat-input` untouched during in-place AI updates and persisted `state.aiChatDraft` on typing so follow-up messages typed while AI is responding never disappear.
+5. **AI New Chat Mid-Response (`src/app.js`, `src/api.js`, `src/mobile/stitchScreens.js`):** Added `"New"` button (`#ai-chat-reset-btn`) to Stitch Mobile AI header, wired monotonic `aiChatSessionToken` + `AbortController` (`signal` passed into `apiConciergeChat`), so starting a new chat while AI is responding cancels/ignores stale responses and resets busy state cleanly.
+6. **Forgot Password Reset Code Screen (`src/app.js`, `src/mobile/stitchScreens.js`, `backend/app/api/v1/auth.py`):** Fixed `ReferenceError: hint is not defined` in desktop `auth()`, added loading feedback (`Sending reset code…`), inline error display, `"Already have a 6-digit code? Enter it"` shortcut, auto-focus on `#auth-reset-code-input`, and wired `EmailService.send_otp(user.email, code)` in `backend/app/api/v1/auth.py`.
+7. **Resend OTP with Countdown Timer (`src/app.js`, `src/mobile/stitchScreens.js`, `styles.css`):** Added a 30-second countdown timer (`startOtpCooldown(30)`) updating `#otp-resend-btn` in place without re-rendering inputs across Mobile OTP, Email OTP, and Forgot Password reset confirmation.
+8. **Strict 6-Digit OTP Limit (`src/app.js`, `src/mobile/stitchScreens.js`):** Set `maxlength="6" minlength="6" pattern="[0-9]{6}"` on all OTP/reset inputs plus live digit sanitization (`replace(/\D/g, '').slice(0, 6)`) and submit-time 6-digit validation.
+9. **Search Results "View All" (`src/app.js`, `styles.css`):** Added `state.searchShowAll`, result count meta (`Showing 9 of N results`), and a `View all N results` button (`data-action="search-view-all"`) expanding beyond the initial 9 results.
+10. **Search Loading Indicator (`src/app.js`, `styles.css`):** Rendered an animated `.gg-spinner` loading state (`Loading GlamGo catalog…`) instead of `"No matches"` while feeds are loading, and refreshed open search results automatically when live feeds arrive.
+11. **Customer Support Contact Details (`src/app.js`, `src/mobile/stitchViews.js`, `styles.css`):** Replaced placeholder copy with clickable WhatsApp (`+91 63608 49512`), Call (`tel:+916360849512`), Email (`care@glamgo.in`), hours (`Daily, 8:00 AM – 9:00 PM IST`), Indiranagar Bengaluru HQ, AI Concierge CTA, and added a direct `Customer Support & Help` entry to Stitch Profile Hub.
+12. **Default Fallback Image on Load Error (`src/app.js`, `src/styles/stitch-mobile.css`):** Added a global capture-phase `error` listener for `<img>` elements swapping failed images to context-appropriate local assets (`./assets/salon-editorial.webp`, `./assets/shop-editorial.webp`, `./assets/glamgo-logo.png`, or `./assets/home-editorial.webp`) with a one-shot guard, plus cream placeholders on image frames.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, verified via `apksigner`, and stream-installed + launched on `I2220`.
+
+### Verification Results
+- **Automated Tests:** `node --test tests/*.test.mjs` (**11/11 passed**) and `pytest backend/tests -q` (**38/38 passed**).
+- **Live `390×844` Browser Verification (`http://127.0.0.1:5173/`):** Verified clean focused search input (zero inner box), brand logo top spacing (`y: 33px`), AI Concierge zero background refresh (`0` non-AI requests, scroll unchanged), typed draft preserved across live AI reply, New Chat mid-response with zero leak, Forgot Password reset-code screen opening cleanly, 30s Resend OTP countdown across Mobile OTP / Email OTP / Reset, strict 6-digit truncation (`1234567890` -> `123456`), Search loading indicator + `Showing 9 of 21` -> `View all 21`, and Customer Support contact cards.
+- **Build, Sync & Android Device Deploy:** `npm run build` (`3.34s`), `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `2m 20s`), `apksigner.bat verify --print-certs GlamGo-tester.apk` (`CN=GlamGo Tester`), `adb install -r GlamGo-tester.apk` (**Success**) and launched `in.glamgo.app.dev`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Uniform Full-Size Salon Cards for Both Women & Men in Explore → Salons
+
+**Objective & Timestamp:** Render every salon card in **Explore → Salons** at the same full-size editorial card size as the first salon card for both Women and Men (`2026-12-24T03:14+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/mobile/stitchViews.js`:
+  - Updated `renderStitchExplore` (`mode === 'salon'`, shared by Women and Men) to render all matching salons with `.st-salon-hero-card` (full-width photo, `Next slot today` badge, wishlist heart, title + rating, area + distance in km + service tags, `From ₹...`, and `View menu →`), with image and title also clickable to open Salon Detail.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, signed and verified with `apksigner`, and stream-installed + launched on `I2220`.
+
+### Verification Results
+- **Automated Tests:** `node --test tests/*.test.mjs` — **11 passed, 0 failed** (`245.3ms`).
+- **Build, Sync & Android Device Deploy:** `npm run build` (`3.50s`), `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `1m 26s`), `apksigner.bat verify --print-certs GlamGo-tester.apk` (`CN=GlamGo Tester`), `adb install -r GlamGo-tester.apk` (**Success**) and launched `in.glamgo.app.dev`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Show All City Salons on Mobile Home Feed (Women & Men)
+
+**Objective & Timestamp:** Fix the Women's and Men's Stitch Home screens showing only 1 salon (`salons[0]`) under `Salons in Bengaluru` instead of listing all matching city salons (`2026-12-24T03:11+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/mobile/stitchViews.js`:
+  - Replaced single `featuredSalon` (`salons[0]`) rendering in `renderStitchHomeFeed` with full `salons.map(...)` rendering for both Women's `Salons in <City>` (showing all 4 Bengaluru Women/Unisex salons: *Saffron & Silk Atelier*, *Kora Botanical Salon*, *The Whitefield Sanctuary*, *Lumen Hair & Beauty Loft*, with area, distance in km, rating, and starting price + `See all (N)` link) and Men's `Top Specialists & Barbers` (all Men/Unisex city salons).
+  - Added `decoding="sync" loading="eager"` on every Home salon card thumbnail and removed the unused `featuredSalon` variable.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, signed and verified with `apksigner`, and stream-installed + launched on `I2220`.
+
+### Verification Results
+- **Live Render API Check (`https://glamgo-backend-lqn6.onrender.com/api/v1/catalog/salons?city=Bengaluru`):** Confirmed 5 Bengaluru salons total (`4` Women/Unisex: `l5`, `l6`, `l7`, `l8`; `2` Men/Unisex: `ml2`, `l7`).
+- **Automated Tests:** `node --test tests/*.test.mjs` — **11 passed, 0 failed** (`279.4ms`).
+- **Build, Sync & Android Device Deploy:** `npm run build` (`3.13s`), `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `1m 14s`), `apksigner.bat verify --print-certs GlamGo-tester.apk` (`CN=GlamGo Tester`), `adb install -r GlamGo-tester.apk` (**Success**) and launched `in.glamgo.app.dev`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Universal Multi-Device Adaptive Fit for All Phone Models
+
+**Objective & Timestamp:** Make the Stitch-designed GlamGo mobile app and mobile web layout adapt cleanly and fit every smartphone model — from compact `320px`–`360px` Androids/iPhone SE and standard `390px`–`412px` phones to `430px`+ flagships, short `<= 700px` screens, and `540px`–`768px` foldables/small tablets — with zero horizontal overflow, full 4-side safe-area support, and zero clipping (`2026-12-24T03:04+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/styles/stitch-mobile.css`:
+  - Added fluid universal viewport scaling (`--st-gutter: clamp(12px, 4.2vw, 20px)`), 4-side safe-area insets (`top`, `bottom`, `left`, `right`), `100dvh` full-height handling, `overflow-x: clip`, `min-width: 0` flex/grid overflow guards, and `clamp()` responsive typography, hero heights, card widths, and sticky CTA sizing across all Stitch mobile screens.
+  - Added `@media (max-width: 370px)` compact-phone rules (tighter top bar, card padding, mini add buttons, scaled floating AI dock, and vertically stacked 4-step `.booking-progress` labels so `Service`, `Specialist`, `Date & time`, and `Review` never clip at `320px`).
+  - Added `@media (max-height: 700px)` short-screen rules for onboarding hero, detail hero, and modal max-height (`94dvh`).
+  - Added `@media (min-width: 540px) and (max-width: 768px)` foldable & small-tablet rules (3-column product/service grids, `16:9` / `max-height: 320px` editorial hero cap so the floating AI Concierge pill never overlaps the hero CTA, centered `640px` shell width, and `560px` max sheet/modal width).
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt (`8,846,819` bytes), signed and verified with `apksigner`, and stream-installed + launched on `I2220`.
+
+### Verification Results
+- **Multi-Viewport Browser Audit (`http://127.0.0.1:5173/`):** Verified `0px` horizontal overflow across `320×667` (compact small phone), `360×780` (standard Android), `390×844` (standard iPhone/mid-size), `430×932` (large flagship), and `600×900` (foldable/small tablet with 3-col grid); then fixed both subtle polish items discovered (`320px` stacked booking stepper + `600px` hero aspect cap).
+- **Automated Tests:** `node --test tests/*.test.mjs` — **11 passed, 0 failed** (`311.6ms`).
+- **Build, Sync & Android Device Deploy:** `npm run build` (`4.01s`), `npx cap sync android` (`9` plugins synced), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `1m 31s`), `apksigner.bat verify --print-certs GlamGo-tester.apk` (`CN=GlamGo Tester`), `adb install -r GlamGo-tester.apk` (**Success** on `10BE5424Y4000E3`) and launched `in.glamgo.app.dev`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Exhaustive End-to-End Mobile App Feature Audit & 11 Bug Fixes
+
+**Objective & Timestamp:** Run every feature in GlamGo end-to-end (Intro, Auth, Location, Dual Theme, Explore, Search, Filters, At-Home & Salon Bookings, Beauty Store, Cart, Real COD Checkout, Order Tracking & Returns, AI Concierge, Profile Hub, Partner Portal 10-Section Salon Registration) and fix every functional, pricing, scroll, and visual issue found (`2026-12-24T02:55+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Bugs Found & Fixed
+1. **Order Tracking `[object Object]` address & missing Return Request (`src/mobile/stitchScreens.js`):** Formatted `order.address` (`label — text`) properly and rendered seller package cards with courier tracking and live `Request return` (`return-request`) controls.
+2. **Checkout vs Confirmation ₹100 total discrepancy (`src/mobile/stitchScreens.js`, `src/app.js`):** Included the exact backend delivery fee (`₹100` under `₹1,500`, `Free` at/above `₹1,500`, or live reservation `total_shipping`) in both Beauty Bag and Checkout so `Total Payable` matches confirmed orders to the exact rupee.
+3. **AI Concierge action pill opening booking behind overlay (`src/app.js`):** Updated `action(el)` selector from `.ai-chat-drawer` to `.ai-chat-drawer, .st-ai-overlay` so clicking any AI recommendation immediately closes AI Concierge before opening the Booking sheet or detail screen.
+4. **Filter Drawer scroll jump on close (`src/app.js`):** Restored `lockedScrollY` with `behavior: 'instant'` (avoiding conflict with `html { scroll-behavior: smooth }`) and prevented focus-scroll on drawer close.
+5. **Location Modal `×` Close button scrolling offscreen (`src/styles/stitch-mobile.css`):** Made mobile `.modal-close` sticky at the top-right of scrollable modals so dismiss stays reachable at all times.
+6. **Men's Explore `Beard` empty category pill & misleading city fallback (`src/app.js`, `src/mobile/stitchViews.js`):** Only show Men's `Beard` pill when live services exist in that category, and show a `Show All` reset action instead of `Switch to Bengaluru` when Bengaluru is already active.
+7. **Beauty Bag `Remove` button, Wishlist inline heart remove & singular/plural labels (`src/mobile/stitchScreens.js`, `src/mobile/stitchViews.js`):** Added direct `Remove` on cart items, inline heart-remove buttons with accessible labels on all wishlist items, and singular/plural counts (`1 item`, `1 location saved`, `1 update`).
+8. **Desktop Account header/sidebar showing in mobile `Personal information` & `Reviews` (`src/styles/stitch-mobile.css`):** Hid `.account-title` and `.account-sidebar` under `body.st-mobile-shell` and cleaned up Partner Workspace mobile header contrast.
+9. **Auth wrong-password feedback & error toast icon (`src/app.js`, `src/mobile/stitchScreens.js`, `src/styles/stitch-mobile.css`):** Added persistent inline red error box (`state.authError`) inside Stitch Auth (`04`) and updated error toasts to show a `×` alert icon on a crimson-accent toast instead of a green checkmark.
+10. **Splash `01` bottom strip & Screen `03` scroll offset (`src/styles/stitch-mobile.css`, `src/app.js`):** Pinned `.st-splash` full-viewport (`100dvh`) with dark `body.st-splash-active` background and instant scroll-to-top resets across Splash/Onboarding transitions.
+
+### Verification Results
+- **Automated Tests:** `node --test tests/*.test.mjs` (**11/11 passed**) + `pytest backend/tests -q` (**38/38 passed**).
+- **Live `390×844` Browser E2E:** Verified real COD order creation (`#GGB30D14B8`), exact matching `₹991` checkout/confirmation/tracking totals, formatted delivery address, AI Concierge booking handoff, Filter Drawer scroll restoration, sticky Location `×`, Men's/Women's categories, Wishlist heart remove, inline Auth error & toast, and Partner 10-section salon registration.
+- **Android Build & Live USB Device Smoke Test (`I2220`):** `npm run build` (`2.21s`), `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `1m 3s`), `apksigner` verified, `adb install -r GlamGo-tester.apk` (`Success`), launched cleanly (`PHONE_LIVE_PID=27731`, **0 `Capacitor/Console` errors**).
+
+---
+
+## Prompt Entry — `2026-12-24`: Lock Background Screen Scroll Behind Modals, Sheets & Drawers
+
+**Objective & Timestamp:** Prevent the background page from scrolling behind open modals, booking sheets, filter drawers, and AI Concierge on mobile touch devices and web (`2026-12-24T02:38+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/app.js`: Added `setBodyScrollLock(locked)` to pin `document.body` (`position: fixed; top: -<scrollY>px`) and toggle `modal-open` on both `<html>` and `<body>` whenever any modal, filter drawer, mobile menu, or AI Concierge is open, restoring the exact scroll position when dismissed on the same view.
+- `src/styles/stitch-mobile.css`: Added `html.modal-open, body.modal-open { overflow: hidden; overscroll-behavior: none; }`, `touch-action: none` on modal/drawer backdrops, and `overscroll-behavior: contain; touch-action: pan-y` on scrollable modal/drawer/chat bodies.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, verified with `apksigner`, and stream-installed + launched on `I2220`.
+
+### Verification Results
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`200.98ms`).
+- `npm run build && npx cap sync android && .\gradlew.bat assembleRelease --no-daemon` + `apksigner.bat verify` + `adb install -r GlamGo-tester.apk`: **BUILD SUCCESSFUL** (`1m 8s`), installed and launched on `I2220`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Fix Mobile Booking Modal Z-Index Occlusion, Stitch Booking Sheet & IST Date Offset
+
+**Objective & Timestamp:** Verify every click across the Stitch mobile app and fix appointment booking issues reported on Android (`2026-12-24T02:22+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Root Causes Found & Fixed
+1. **Booking & modal footer occluded on mobile:** `.modal-backdrop` (`z-index: 100` in `styles.css`) was opening behind `.st-sticky-cta` (`z-index: 140`) and `.st-bottom-nav` (`z-index: 120`), covering `Back`, `Continue`, and `Pay & confirm` buttons. Raised `body.st-mobile-shell .modal-backdrop` to `z-index: 440` and `.modal` to `z-index: 441`.
+2. **Stitch Booking Sheet mobile ergonomics:** Styled `body.st-mobile-shell .booking-modal` as a crisp flex bottom sheet (`92dvh`) with readable 4-step progress pills, rounded option cards, 3-column date tiles, 2-column time slot pills, and a solid safe-area-padded sticky `.booking-footer`.
+3. **Salon booking empty-list edge case & smart defaults:** Added fallback matching in `bookingModal()` step `0` so salon categories always list matching services; pre-selected `'Any available expert'` and the first available local date in `openBooking()`.
+4. **IST vs UTC 1-day date mismatch:** Updated `dateOptions()` in `src/app.js` to format `YYYY-MM-DD` using local calendar date instead of `toISOString().slice(0, 10)` so late-night IST bookings display the exact selected day (`Fri 25 Dec` → `25 December 2026`).
+
+### Modified Files
+- `src/styles/stitch-mobile.css`: Elevated `.modal-backdrop` (`z-index: 440`), styled `.booking-modal` (`.booking-progress`, `.booking-step`, `.booking-options`, `.date-grid`, `.time-grid`, `.booking-review`, `.booking-footer`).
+- `src/app.js`: Added salon booking service fallback in `bookingModal()`, smart specialist/date defaults in `openBooking()`, and local-date formatting in `dateOptions()`.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, verified with `apksigner`, and stream-installed + launched on USB-connected phone (`I2220`).
+
+### Verification Results
+- Static audit confirmed **100% of `data-action` attributes** across `stitchViews.js` and `stitchScreens.js` map to active handlers in `app.js` (`0` unhandled actions).
+- Live interactive `390×844` click-by-click walkthrough verified: Auth (Sign In / Create Account), Top Bar (Location sheet, Notifications sheet, Search → Service Detail), full **At-Home Booking Steps 2 → 3 → 4 (`Pay & confirm`)**, full **Salon Booking Steps 1 → 2 → 3 → 4 (`Pay & confirm`)**, Shop → Product Detail → Shade switch → Add to Bag → Cart qty → Checkout payment toggle, Full-Screen AI Concierge, and Profile Hub (Wishlist, Addresses, Wallet & Rewards) with **0 console errors** and **0 occluded buttons**.
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`256.25ms`).
+- `npm run build && npx cap sync android && .\gradlew.bat assembleRelease --no-daemon` + `apksigner.bat verify` + `adb install -r GlamGo-tester.apk`: **BUILD SUCCESSFUL** (`1m 48s`), installed and launched on `I2220`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Complete 1:1 Stitch Mobile Screen Parity (Screens 01–33 Including Splash, Onboarding, Auth, Details, Cart, Checkout, AI Concierge)
+
+**Objective & Timestamp:** Bring **every** mobile screen in the GlamGo app — starting from the first-launch Deep Espresso Splash (`01`), 2-step Editorial Onboarding (`02`–`03`), Sign In & OTP (`04`), through Service/Salon/Product Details (`10`, `11`, `14`), Beauty Bag & Checkout (`15`), Confirmation (`16`), Wishlist (`18`), Notifications (`20`), Full-Screen AI Concierge (`22`), Order Tracking (`26`), Saved Addresses (`28`), Wallet & Rewards (`29`), Partner Portal (`31`), and Admin Operations (`33`) — to match the exact Stitch HTML designs (`2026-12-24T02:05+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified & Created Files
+- `src/mobile/stitchScreens.js` *(new)*: Exact Stitch mobile screen renderers for `04` Auth & OTP (`renderStitchAuth`), `11` At-Home Service Detail & Hygiene Promise (`renderStitchServiceDetail`), `10` Salon Detail & Guest Menu (`renderStitchSalonDetail`), `14` Product Detail & Shade Selector (`renderStitchProductDetail`), `15` Beauty Bag & Checkout (`renderStitchCart`, `renderStitchCheckout`), `16` Confirmation (`renderStitchConfirmation`), `26` Live Order Tracking (`renderStitchTracking`), `18` Saved Wishlist (`renderStitchWishlist`), `20` Notifications (`renderStitchNotifications`), `28` Saved Addresses (`renderStitchAddresses`), `29` Wallet & Rewards (`renderStitchWalletRewards`), and `22` Full-Screen AI Concierge (`renderStitchAiConcierge`).
+- `src/mobile/stitchViews.js`: Added exact Deep Espresso Splash (`01`, `renderStitchSplash`), upgraded Onboarding (`02` Three Worlds + `03` Tailor GlamGo 3-card preference + Bengaluru neighbourhood pills + Mumbai/South Delhi cards), and added `Replay Welcome Intro` in Profile.
+- `src/styles/stitch-mobile.css`: Added complete pixel-faithful CSS styling for all Stitch screens `01`–`33` (scoped cleanly to mobile `st-mobile-shell`).
+- `src/app.js`: Wired first-launch `01 Splash -> 02 Welcome -> 03 Personalize -> 04 Sign In/OTP -> 05 Home` intro sequence, routed all mobile detail/cart/checkout/confirmation/tracking/account/AI/partner/admin views to Stitch mobile renderers while preserving 100% of desktop web (`> 768px`) and live FastAPI forms/handlers.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, signed, verified with `apksigner`, and stream-installed + launched on USB-connected phone (`I2220`).
+
+### Verification Results
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`200.35ms`).
+- `npm run build && npx cap sync android`: **Succeeded** (`vite v7.3.7`, `52 modules`, `2.56s`, `9` Capacitor plugins synced).
+- Live `390×844` browser walkthrough verified `01` Splash → `02` Onboarding Welcome → `03` Tailor GlamGo → `04` Sign In & OTP → `05` Home → `11` Service Detail → `10` Salon Detail → `14` Product Detail with **0 console errors**, **0 broken images**, and **0 horizontal overflow**.
+- `.\gradlew.bat assembleRelease --no-daemon` + `apksigner.bat verify` + `adb install -r GlamGo-tester.apk`: **BUILD SUCCESSFUL** (`1m 1s`), signed by `CN=GlamGo Tester`, installed and launched on `I2220`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Deep Backend, Neon DB, Web & Android App Connectivity Audit + Category Filter Fix
+
+**Objective & Timestamp:** Deeply audit live Render backend, Neon Postgres database, CORS, Vercel proxy, and live USB-connected Android app (`in.glamgo.app.dev`) connectivity and fix any discovered data/filter mismatch (`2026-12-24T01:51+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified Files
+- `src/app.js`: Normalized category and brand comparisons in `getFilteredShopProducts` (`"hair care"` → `"Haircare"`, `"Beard"` → `"Beard Care"`, case/space-insensitive brand matching) so seller-submitted products in live Neon Postgres never silently hide under Beauty Store category filters on web or mobile.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt, verified with `apksigner`, and stream-installed onto the USB-connected Android device (`I2220`).
+
+### Verification Results
+- **Live Render Backend + Neon Postgres DB (`https://glamgo-backend-lqn6.onrender.com`):**
+  - `/health/live` → `HTTP 200` (`status: "alive"`); `/health/ready` → `HTTP 200` (`status: "ready"`, `database: "healthy"`).
+  - `/api/v1/catalog/services` (`17`), `/catalog/professionals` (`13`), `/catalog/salons` (`16`), `/products` (`13`), `/products/b1/offers` (`2` live offers), `/reviews` → all `HTTP 200` with zero broken image URLs.
+  - `/api/v1/auth/login` → clean `HTTP 401` (`Incorrect email or password.`) confirming live DB auth queries; `/api/v1/concierge/chat` → `HTTP 200` returning live Neon Bengaluru recommendations.
+  - **CORS Preflight (`OPTIONS`) & `GET`:** Verified exact `Access-Control-Allow-Origin` echoed for Android (`https://localhost`), iOS (`capacitor://localhost`), and Web (`https://glamgo-um5p.vercel.app`).
+- **Live Vercel Web Proxy (`https://glamgo-um5p.vercel.app`):** `/health`, `/health/ready`, `/api/v1/catalog/services`, `/professionals`, `/salons`, `/products`, `/auth/login`, and `/concierge/chat` all verified end-to-end (`HTTP 200` / clean `401`).
+- **Real Android Phone (`I2220` via USB `adb`):** Verified live Neon DB listings rendering cleanly in `in.glamgo.app.dev` over 5G+ with zero Capacitor/WebView errors, and updated APK via `adb install -r` (`Success`).
+- **Automated Test Suites:** `node --test tests/*.test.mjs` (**11/11 passed**); `pytest backend/tests -q` (**38/38 passed**).
+- **Build & Signing:** `npm run build` (`2.73s`), `npx cap sync android` (`9` plugins), `.\gradlew.bat assembleRelease --no-daemon` (**BUILD SUCCESSFUL** in `1m 6s`), verified via `apksigner.bat`.
+
+---
+
+## Prompt Entry — `2026-12-24`: Implement Stitch Native Mobile App UI (Screens 01–33) & Rebuild Signed APK
+
+**Objective & Timestamp:** Redesign the GlamGo mobile application and mobile viewport (`<= 768px` or Capacitor native app) to match the exact Stitch UI/UX specifications (`GlamGo-Mobile-App-Screens-01-to-32.pdf` plus newly added Stitch Screen `33 · Admin Operations & Moderation` in Stitch project `15474117223005418185`), while keeping desktop web (`> 768px`), all live FastAPI endpoints, Razorpay checkout, geolocation, and tests intact (`2026-12-24T01:30+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.
+
+### Modified & Created Files
+- `src/styles/stitch-mobile.css` *(new)*: Full Stitch native mobile design system scoped to `body.st-mobile-shell` / `@media (max-width: 768px)` — Women's Warm Ivory (`#F7F4EF`) + Men's Deep Forest Green (`#1E2D28` / `#FBC27D`) dual themes, `Cormorant Garamond` + `Manrope`, compact sticky top bar, 3-pillar cards, editorial hero cards, horizontal specialist/ritual strips, 2-column service/product grids with shade dots, Near-to-Far salon cards, Arrival Safety OTP dark card, 5-tab bottom navigation bar (`Home · Explore · Shop · Bookings · Profile`), elevated opaque `#exp-filter-drawer` sheet (`z-index: 430`), and native bottom-sheet styling for modals.
+- `src/mobile/stitchViews.js` *(new)*: Modular Stitch mobile view renderers (`isStitchMobileMode`, `renderStitchTopBar`, `renderStitchBottomNav`, `renderStitchOnboarding`, `renderStitchHomeFeed`, `renderStitchProductCard`, `renderStitchExplore`, `renderStitchBeautyStore`, `renderStitchBookingsOverview`, `renderStitchProfileHub`) using `decoding="sync" loading="eager"` for instant photo rendering in mobile WebViews.
+- `index.html`: Linked `./src/styles/stitch-mobile.css` alongside `./styles.css`.
+- `src/app.js`: Added `compass` icon, `mobileTab` and `onboardingStep` state, `renderStitchFilterDrawer()`, `renderStitchMobileLanding()`, responsive `st-mobile-shell` routing inside `render()`, Stitch action handlers (`location-open`, `switch-to-bengaluru`, `stitch-tab`, `stitch-explore-mode`, `stitch-open-filters`, `stitch-onboard-next`, `stitch-pick-city`, `home-cat`, `salon-cat`, `shop-cat`), and breakpoint resize watcher without touching desktop layouts or unit-test VM slicer anchors.
+- `GlamGo-tester.apk` *(local build artifact)*: Rebuilt and signed Capacitor Android release APK (`8,831,775 bytes`) bundling the new Stitch mobile UI.
+- Stitch Design Canvas (`projects/15474117223005418185`): Added missing Screen `33 · Admin Operations & Moderation` (`screens/33-admin-operations/AdminOperations.html`, node `node_6936362984883630574`) so every live app view has a matching Stitch screen.
+
+### Verification Results
+- `node --test tests/*.test.mjs`: **11 passed, 0 failed** (`177.13ms`).
+- `npm run cap:config && npm run build && npx cap sync android`: **Succeeded** (`vite v7.3.7`, `51 modules transformed`, `2.01s`; all `9` Capacitor Android plugins synced).
+- Live browser verification at `http://127.0.0.1:5173/` against isolated local FastAPI preview DB (`127.0.0.1:8000`):
+  - `390×844` Women's Home, Men's Grooming Home (`#1E2D28` + `#FBC27D`), Explore At-Home 2-column grid, Explore Salons (`Distance: Near to Far` with `km` badges), opaque Filter & Sort bottom sheet (both `Reset` and `Apply` unoccluded above bottom nav), Beauty Store (`The Daily Renewal Serum` banner + 2-column products with shade dots), and one-click `Switch to Bengaluru` banner all rendered with zero console errors, zero broken images, and zero horizontal overflow.
+  - `1280×800` desktop viewport confirmed `st-mobile-shell` is inactive and the classic desktop header renders unchanged.
+- `.\gradlew.bat assembleRelease --no-daemon` & `apksigner.bat verify --print-certs GlamGo-tester.apk`: **BUILD SUCCESSFUL** (`2m 45s`, `486 actionable tasks: 64 executed, 422 up-to-date`), verified signed by `CN=GlamGo Tester, OU=Mobile, O=GlamGo, L=Bengaluru, ST=Karnataka, C=IN`.
+
+---
+
 ## Prompt Entry — `2026-12-22`: Fix Capacitor Cold-Start Timeout & Android 15/16 Status Bar Overlap
 
 **Objective & Timestamp:** Fix two real-device Capacitor issues reported via Android screenshot (`2026-12-22T21:41+05:30`): (1) initial catalog fetches aborting at `15s` during Render free-tier cold start (`27.7s` observed wake-up), showing *"Home treatments catalog unavailable"*, and (2) Android 15/16 status bar icons overlapping scrolled category cards. Changes kept local on `release/54ba3db` until explicit push approval.

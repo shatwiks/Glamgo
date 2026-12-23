@@ -229,6 +229,11 @@ def request_password_reset(payload: PasswordResetRequest, db: Session = Depends(
     )
     db.commit()
 
+    try:
+        EmailService.send_otp(user.email, code)
+    except Exception:
+        pass
+
     res = {"message": generic_msg}
     if _allow_dev_code_echo():
         res["dev_code"] = code

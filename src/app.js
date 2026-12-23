@@ -25,6 +25,33 @@ import {
   initNativeShell,
 } from './mobile/native.js';
 import {
+  isStitchMobileMode,
+  renderStitchSplash,
+  renderStitchTopBar,
+  renderStitchBottomNav,
+  renderStitchOnboarding,
+  renderStitchHomeFeed,
+  renderStitchExplore,
+  renderStitchBeautyStore,
+  renderStitchBookingsOverview,
+  renderStitchProfileHub,
+} from './mobile/stitchViews.js';
+import {
+  renderStitchAuth,
+  renderStitchServiceDetail,
+  renderStitchSalonDetail,
+  renderStitchProductDetail,
+  renderStitchCart,
+  renderStitchCheckout,
+  renderStitchConfirmation,
+  renderStitchTracking,
+  renderStitchWishlist,
+  renderStitchNotifications,
+  renderStitchAddresses,
+  renderStitchWalletRewards,
+  renderStitchAiConcierge,
+} from './mobile/stitchScreens.js';
+import {
   tokenStorage,
   apiLogin,
   apiRegister,
@@ -180,6 +207,7 @@ const icons = {
   shield: '<path d="M12 2 4 5v6c0 6 4 9 8 11 4-2 8-5 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
   spark: '<path d="M12 2.7 6.3 8.4a8 8 0 1 0 11.4 0L12 2.7Z"/>',
   home: '<path d="m3 10 9-7 9 7v11H3V10Z"/><path d="M9 21v-7h6v7"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8"/>',
   salon: '<path d="M4 21V7l8-4 8 4v14H4Z"/><path d="M4 10h16M9 21v-6h6v6"/>',
   grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   truck: '<path d="M2 6h12v11H2V6ZM14 10h4l3 3v4h-7v-7Z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -991,6 +1019,8 @@ const state = {
   signedIn: Boolean(tokenStorage.get() && saved.signedIn),
   experience: saved.experience || 'home',
   view: 'landing',
+  mobileTab: 'home',
+  onboardingStep: 1,
   publicMenu: false,
   modal: null,
   menu: false,
@@ -1060,6 +1090,8 @@ const state = {
   authResetStage: 'request',
   authResetEmail: '',
   authDevHint: '',
+  otpResendUntil: 0,
+  searchShowAll: false,
   applyWalletCredit: false,
   rescheduleBooking: null,
   proVerifyBookingId: null,
@@ -1083,6 +1115,7 @@ const state = {
   appShareError: '',
   appBannerDismissed: isAppBannerDismissed(),
   aiChatOpen: false,
+  aiChatDraft: '',
   aiChatBusy: false,
   aiChatMessages: null,
   reviews: [],
@@ -1114,9 +1147,10 @@ const persist = () => localStorage.setItem('glamgo-state', JSON.stringify(Object
 const toast = message => {
   const root = document.getElementById('toast-root');
   root.innerHTML = '';
+  const isError = /incorrect|failed|invalid|unable|error|cannot|blocked|required|not available|expired|unauthorized/i.test(String(message || ''));
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.innerHTML = icon('check',16) + esc(message);
+  el.className = 'toast' + (isError ? ' toast-error' : '');
+  el.innerHTML = icon(isError ? 'close' : 'check', 16) + esc(message);
   root.append(el);
   setTimeout(() => el.remove(), 3300);
 };
@@ -1257,9 +1291,19 @@ const getFilteredSalons = (items = [], filters = null) => {
 };
 const getFilteredShopProducts = (items = products, filters = null) => {
   const f = filters || getFiltersForExp('shop');
+  const normShopCat = val => {
+    const k = String(val || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    if (k === 'beard' || k === 'beardcare') return 'beardcare';
+    if (k === 'hair' || k === 'haircare') return 'haircare';
+    if (k === 'skin' || k === 'skincare') return 'skincare';
+    if (k === 'body' || k === 'bodycare') return 'bodycare';
+    if (k === 'tools' || k === 'beautytools') return 'beautytools';
+    return k;
+  };
+  const wantedCat = f.category && f.category !== 'All' ? normShopCat(f.category) : '';
   const filtered = (items || []).filter(p => {
-    if (f.category && f.category !== 'All' && p.category !== f.category) return false;
-    if (f.brand && f.brand !== 'All' && p.brand !== f.brand) return false;
+    if (wantedCat && normShopCat(p.category) !== wantedCat) return false;
+    if (f.brand && f.brand !== 'All' && String(p.brand || '').trim().toLowerCase() !== String(f.brand || '').trim().toLowerCase()) return false;
     if (!matchesShopCollection(p, f.collection)) return false;
     if (f.availability === 'in_stock' && !isProductInStock(p)) return false;
     if (f.availability === 'out_of_stock' && isProductInStock(p)) return false;
@@ -1409,12 +1453,12 @@ const button = (label, action, cls='btn-primary', attrs='') => '<button class="b
 const sectionHead = (eyebrow,title,sub='',action='') => '<div class="section-head"><div><p class="eyebrow">'+eyebrow+'</p><h2>'+title+'</h2>'+(sub?'<p class="section-sub">'+sub+'</p>':'')+'</div>'+action+'</div>';
 
 const empty = (symbol,title,text,action='') => '<div class="empty-state"><div class="empty-symbol">'+icon(symbol,28)+'</div><h3>'+title+'</h3><p>'+text+'</p>'+action+'</div>';
-const catalogLoadingState = label => '<div class="catalog-loading-panel"><p>Curating live '+esc(label)+'...</p></div>';
+const catalogLoadingState = label => '<div class="catalog-loading-panel" role="status" aria-live="polite"><div class="gg-spinner" aria-hidden="true" style="margin:0 auto 10px"></div><p>Curating live '+esc(label)+'...</p></div>';
 const catalogUnavailableState = (title, message = 'Live inventory could not be loaded right now. Please try again in a moment.') => '<div class="catalog-unavailable">'+empty('bag', title + ' unavailable', message, button('Retry loading '+icon('arrow',16), 'retry-catalog', 'btn-primary'))+'</div>';
 const canSafelyBackgroundRender = () => {
   // Public content is static and does not need replacing as catalog feeds arrive.
   if (state.view === 'public') return false;
-  if (state.modal || state.mobileMenu || state.filterDrawerOpen) return false;
+  if (state.modal || state.mobileMenu || state.filterDrawerOpen || state.aiChatOpen) return false;
   const active = document.activeElement;
   if (active && app.contains(active) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return false;
   return true;
@@ -1439,6 +1483,19 @@ async function loadCatalogFeeds() {
   const refreshUI = () => {
     syncOverallCatalogLoading();
     if (canSafelyBackgroundRender()) render();
+    else if (state.modal === 'search') {
+      const searchEl = document.getElementById('global-search');
+      const hadFocus = document.activeElement === searchEl;
+      const selStart = hadFocus ? searchEl.selectionStart : null;
+      render();
+      if (hadFocus) {
+        const nextEl = document.getElementById('global-search');
+        if (nextEl) {
+          nextEl.focus();
+          if (selStart !== null) nextEl.setSelectionRange(selStart, selStart);
+        }
+      }
+    }
     else deferredRender = true;
   };
   const fetchFeed = (key, fetcher, applyValue) =>
@@ -1617,7 +1674,7 @@ async function ensureCheckoutReservation(force = false) {
 }
 const countCart = () => Object.values(state.cart || {}).reduce((a, b) => a + Number(b || 0), 0);
 const cartTotal = () => getCartEntries().reduce((sum, e) => sum + e.lineTotal, 0);
-const dateOptions = () => Array.from({length:6},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i+1);return {value:d.toISOString().slice(0,10),day:d.toLocaleDateString('en-IN',{weekday:'short'}),date:d.getDate(),month:d.toLocaleDateString('en-IN',{month:'short'})};});
+const dateOptions = () => Array.from({length:6},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i+1);const val=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return {value:val,day:d.toLocaleDateString('en-IN',{weekday:'short'}),date:d.getDate(),month:d.toLocaleDateString('en-IN',{month:'short'})};});
 const formatDate = value => new Date(value+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'});
 
 function onboarding(){
@@ -1649,27 +1706,45 @@ function auth(){
         '<button type="button" class="filter-chip '+(mode==='otp'?'active':'')+'" data-action="auth-mode-set" data-id="otp">Mobile OTP</button>' +
       '</div>'
     : '';
+  const hint = state.authDevHint
+    ? '<p class="booking-meta-note" style="margin-bottom:12px;color:var(--terracotta-deep);font-weight:600">' + esc(state.authDevHint) + '</p>'
+    : '';
+  const authErrorHtml = state.authError
+    ? '<div role="alert" style="margin-bottom:14px;padding:10px 12px;border:1px solid #f1c4c4;background:#fff2f2;color:#9a2c2c;font-size:13px;font-weight:600">' + esc(state.authError) + '</div>'
+    : '';
+  const resendCooldown = getOtpCooldownSeconds();
+  const desktopResendHtml = (actionName, label = 'Resend OTP') =>
+    '<div class="otp-resend-row">' +
+      '<span>Didn\'t receive the code?</span>' +
+      '<button type="button" id="otp-resend-btn" class="otp-resend-btn" data-action="' + actionName + '" data-resend-label="' + esc(label) + '"' + (resendCooldown > 0 ? ' disabled' : '') + '>' +
+        (resendCooldown > 0 ? esc(label) + ' in ' + resendCooldown + 's' : esc(label)) +
+      '</button>' +
+    '</div>';
   let formHtml = '';
   if(mode==='otp'){
     formHtml = state.authOtpStage==='verify'
       ? '<p style="margin-bottom:8px;font-size:13px">Code sent to <strong>'+esc(state.authOtpPhone)+'</strong></p>' +
         '<p style="margin-bottom:14px;font-size:12.5px;color:var(--muted);line-height:1.5;">Please enter the 6-digit verification code below.</p>' +
-        '<form id="auth-otp-verify-form"><label>6-digit OTP<input name="otp" id="auth-otp-input" inputmode="numeric" required maxlength="8" placeholder="Enter 6-digit OTP" autocomplete="one-time-code" value=""></label><button class="btn btn-primary full" type="submit">Verify &amp; Sign in '+icon('arrow',17)+'</button></form>' +
+        '<form id="auth-otp-verify-form"><label>6-digit OTP<input name="otp" id="auth-otp-input" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="Enter 6-digit OTP" autocomplete="one-time-code" value=""></label><button class="btn btn-primary full" type="submit">Verify &amp; Sign in '+icon('arrow',17)+'</button></form>' +
+        desktopResendHtml('auth-otp-resend', 'Resend OTP') +
         '<p class="auth-switch"><button type="button" data-action="auth-otp-restart">Use a different mobile number</button></p>'
       : '<form id="auth-otp-request-form"><label>Mobile number<input name="phone" type="tel" required placeholder="+91 98765 43210" autocomplete="tel" value="'+esc(state.authOtpPhone||'')+'"></label><button class="btn btn-primary full" type="submit">Send OTP '+icon('arrow',17)+'</button></form>';
   } else if(mode==='email_otp'){
     formHtml = state.authEmailOtpStage==='verify'
       ? '<p style="margin-bottom:8px;font-size:13px">Code sent to <strong>'+esc(state.authEmailOtpEmail)+'</strong></p>' +
         '<p style="margin-bottom:14px;font-size:12.5px;color:var(--muted);line-height:1.5;">Please check your email inbox and enter the 6-digit verification code below.</p>' +
-        '<form id="auth-email-otp-verify-form"><label>6-digit OTP<input name="otp" id="auth-otp-input" inputmode="numeric" required maxlength="8" placeholder="Enter 6-digit OTP" autocomplete="one-time-code" value=""></label><button class="btn btn-primary full" type="submit">Verify &amp; Sign in '+icon('arrow',17)+'</button></form>' +
+        '<form id="auth-email-otp-verify-form"><label>6-digit OTP<input name="otp" id="auth-otp-input" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="Enter 6-digit OTP" autocomplete="one-time-code" value=""></label><button class="btn btn-primary full" type="submit">Verify &amp; Sign in '+icon('arrow',17)+'</button></form>' +
+        desktopResendHtml('auth-email-otp-resend', 'Resend OTP') +
         '<p class="auth-switch"><button type="button" data-action="auth-email-otp-restart">Use a different email address</button></p>'
       : '<form id="auth-email-otp-request-form"><p style="margin-bottom:12px;font-size:12.5px;color:var(--muted);line-height:1.5;">Enter your real email. We verify active mail exchange servers and send a 6-digit code.</p><label>Email address<input name="email" type="email" required placeholder="you@example.com" autocomplete="email" value="'+esc(state.authEmailOtpEmail||'')+'"></label><button class="btn btn-primary full" type="submit">Send Email OTP '+icon('arrow',17)+'</button></form>';
   } else if(mode==='reset'){
     formHtml = state.authResetStage==='confirm'
-      ? '<p style="margin-bottom:12px;font-size:13px">Enter the code sent for <strong>'+esc(state.authResetEmail)+'</strong></p>' + hint +
-        '<form id="auth-reset-confirm-form"><label>6-digit reset code<input name="code" inputmode="numeric" required maxlength="16" placeholder="Enter 6-digit code"></label><label>New password<div class="password-field"><input name="new_password" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="new-password"><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show password" aria-pressed="false">'+icon('eye',18)+'</button></div></label><button class="btn btn-primary full" type="submit">Reset password '+icon('arrow',17)+'</button></form>' +
+      ? '<p style="margin-bottom:12px;font-size:13px">Enter the 6-digit code sent to <strong>'+esc(state.authResetEmail)+'</strong></p>' + hint +
+        '<form id="auth-reset-confirm-form"><label>6-digit reset code<input id="auth-reset-code-input" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="Enter 6-digit code" autocomplete="one-time-code"></label><label>New password<div class="password-field"><input name="new_password" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="new-password"><button type="button" class="password-toggle" data-action="toggle-password" aria-label="Show password" aria-pressed="false">'+icon('eye',18)+'</button></div></label><button class="btn btn-primary full" type="submit">Reset password '+icon('arrow',17)+'</button></form>' +
+        desktopResendHtml('auth-reset-resend', 'Resend code') +
         '<p class="auth-switch"><button type="button" data-action="auth-reset-restart">Use a different email</button></p>'
-      : '<form id="auth-reset-request-form"><label>Account email address<input name="email" type="email" required placeholder="you@example.com" autocomplete="email" value="'+esc(state.authResetEmail||'')+'"></label><button class="btn btn-primary full" type="submit">Send reset code '+icon('arrow',17)+'</button></form>';
+      : '<form id="auth-reset-request-form"><label>Account email address<input name="email" type="email" required placeholder="you@example.com" autocomplete="email" value="'+esc(state.authResetEmail||'')+'"></label><button class="btn btn-primary full" type="submit">Send reset code '+icon('arrow',17)+'</button></form>' +
+        '<p class="auth-switch"><button type="button" data-action="auth-reset-enter-code">Already have a 6-digit code? Enter it</button></p>';
   } else {
     formHtml = '<form id="auth-form">' +
       (mode==='signup'?'<label>Full name<input name="name" required placeholder="Your full name" autocomplete="name"></label><label>Phone number<input name="phone" placeholder="Contact number"></label>':'') +
@@ -1681,7 +1756,7 @@ function auth(){
   const bottomSwitch = mode==='reset'
     ? '<p class="auth-switch"><button type="button" data-action="auth-mode-set" data-id="signin">Back to Email Sign In</button></p>'
     : '<p class="auth-switch">'+(mode==='signup'?'Already have an account?':'New to GlamGo?')+' <button data-action="auth-toggle">'+(mode==='signup'?'Sign in':'Create an account')+'</button></p>';
-  return '<div class="auth-layout"><div class="auth-image">'+image(AUTH_IMG,'GlamGo beauty sanctuary')+'<div class="auth-image-copy"><a class="wordmark light" href="#onboarding" data-action="guest-browse"><img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img"></a><h1>Your beauty.<br><em>Your way.</em></h1><p>One account for every side of beauty.</p></div></div><div class="auth-panel"><div class="auth-box"><p class="eyebrow">WELCOME TO GLAMGO</p><h2>'+heading+'</h2><p>'+sub+'</p>'+methodPills+formHtml+bottomSwitch+'<p class="auth-switch" style="margin-top:10px"><button data-action="guest-browse">← Continue browsing as guest</button></p></div></div></div>';
+  return '<div class="auth-layout"><div class="auth-image">'+image(AUTH_IMG,'GlamGo beauty sanctuary')+'<div class="auth-image-copy"><a class="wordmark light" href="#onboarding" data-action="guest-browse"><img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img"></a><h1>Your beauty.<br><em>Your way.</em></h1><p>One account for every side of beauty.</p></div></div><div class="auth-panel"><div class="auth-box"><p class="eyebrow">WELCOME TO GLAMGO</p><h2>'+heading+'</h2><p>'+sub+'</p>'+methodPills+authErrorHtml+formHtml+bottomSwitch+'<p class="auth-switch" style="margin-top:10px"><button data-action="guest-browse">← Continue browsing as guest</button></p></div></div></div>';
 }
 
 function header(){
@@ -2465,6 +2540,31 @@ function productDetail(){
   '</main>';
 }
 
+function renderSupportChannelsHtml() {
+  return '<div class="support-card">' +
+    '<h3>Reach GlamGo Concierge</h3>' +
+    '<p>Our dedicated Bengaluru customer care team assists with bookings, rescheduling, order deliveries, and refunds daily from <strong>8:00 AM – 9:00 PM IST</strong>.</p>' +
+    '<div class="support-channels-grid">' +
+      '<a class="support-channel-card" href="' + esc(conciergeWaUrl('Hi GlamGo Customer Care! I need help with my booking or order.')) + '" target="_blank" rel="noopener noreferrer">' +
+        '<span>WHATSAPP SUPPORT</span><strong>+91 63608 49512</strong><small>Fastest response · Live chat ↗</small>' +
+      '</a>' +
+      '<a class="support-channel-card" href="tel:+916360849512">' +
+        '<span>CALL CUSTOMER CARE</span><strong>+91 63608 49512</strong><small>Daily · 8:00 AM – 9:00 PM IST</small>' +
+      '</a>' +
+      '<a class="support-channel-card" href="mailto:care@glamgo.in?subject=' + encodeURIComponent('GlamGo Support Request') + '">' +
+        '<span>EMAIL SUPPORT</span><strong>care@glamgo.in</strong><small>Replies within 2–4 hours</small>' +
+      '</a>' +
+      '<div class="support-channel-card">' +
+        '<span>GLAMGO STUDIO HQ</span><strong>Indiranagar, Bengaluru</strong><small>100 Feet Road, Karnataka 560038</small>' +
+      '</div>' +
+    '</div>' +
+    '<div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:10px">' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="toggle-ai-chat">' + icon('spark', 15) + ' Ask GlamGo AI Concierge</button>' +
+      '<a class="btn btn-outline btn-sm" href="' + esc(conciergeWaUrl('Hi GlamGo! I have a support question.')) + '" target="_blank" rel="noopener noreferrer">' + icon('whatsapp', 15) + ' Chat on WhatsApp</a>' +
+    '</div>' +
+  '</div>';
+}
+
 function account(){
   const tabs = ['Overview','Personal information','Saved addresses','My bookings','My orders','Wishlist','Payment methods','Notifications','Coupons & rewards','Reviews','Customer support'];
   let content = '';
@@ -2500,7 +2600,7 @@ function account(){
     '<form id="reward-redeem-form" class="coupon-form" style="margin-top:12px"><input name="code" required placeholder="Enter Gift Card (GLAM500, LUXE1000) or Referral Code"><button type="submit">Redeem</button></form></div>' +
     '<div class="coupon-card"><p class="eyebrow">WELCOME GIFT</p><h3>Take 10% off your first beauty store order.</h3><p>Use code <strong>GLAM10</strong> at checkout. Maximum discount ₹300.</p></div></div>';
   else if(state.accountTab==='Reviews') content='<div class="account-block"><div class="account-heading"><h2>My reviews</h2>'+button('Write a review '+icon('plus',17),'review-add','btn-outline')+'</div><p>Your reviews of services, salons, and products.</p>'+(state.reviews.length?state.reviews.map(r=>'<div class="history-card"><div class="history-icon">'+icon('star',22)+'</div><div><span class="eyebrow">'+r.rating+' ★ · '+esc(r.item_type).toUpperCase()+'</span><h3>'+esc(r.comment)+'</h3><p>Reviewed on '+formatDate(r.created_at)+'</p></div></div>').join(''):empty('star','No reviews yet','Share your experience on services you have booked or beauty products you have received.'))+'</div>';
-  else content='<div class="account-block"><h2>Customer support</h2><p>We are here to make every experience feel effortless.</p><div class="support-card"><h3>How can we help?</h3><p>Support contact information is not available yet.</p></div></div>';
+  else content='<div class="account-block"><h2>Customer support</h2><p>We are here to make every experience feel effortless.</p>' + renderSupportChannelsHtml() + '</div>';
   return '<main class="account-page"><div class="account-title"><p class="eyebrow">YOUR GLAMGO ACCOUNT</p><h1>One account. <em>Every side of beauty.</em></h1></div><div class="account-layout"><aside class="account-sidebar"><div class="account-person"><span>'+(state.user?.name ? state.user.name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase() : 'AM')+'</span><div><strong>'+esc(state.user.name)+'</strong><small>'+esc(state.user.email)+'</small></div></div>'+tabs.map(t=>'<button class="'+(state.accountTab===t?'active':'')+'" data-action="account-tab" data-id="'+t+'">'+t+icon('arrow',15)+'</button>').join('')+'<button class="logout" data-action="logout">'+icon('logout',17)+' Log out</button></aside><div class="account-content">'+content+'</div></div></main>';
 }
 
@@ -3485,10 +3585,27 @@ function modal(){
       return hay.includes(q);
     });
     matched.sort((a, b) => (a.inCity === b.inCity ? 0 : a.inCity ? -1 : 1));
-    const results = matched.slice(0,9);
+    const isSearchLoading = Boolean(
+      (state.catalogFeedsLoading?.products || state.catalogFeedsLoading?.services || state.catalogFeedsLoading?.salons) &&
+      matched.length === 0
+    );
+    const results = state.searchShowAll ? matched : matched.slice(0, 9);
+    const hasMoreResults = matched.length > results.length;
     const popularTerms = ['Serum','Lipstick','Niacinamide','Haircare','Fragrance','Facial'];
     const suggestionsHtml = '<div class="search-chips-wrap"><span class="search-chips-label">'+(q?'TRY SEARCHING':'POPULAR SEARCHES')+'</span><div class="search-chips">'+popularTerms.map(t=>'<button class="search-chip" data-action="search-quick" data-id="'+t+'">'+t+'</button>').join('')+'</div></div>';
-    inner='<div class="modal-head"><p class="eyebrow">EXPLORE GLAMGO</p><h2>What are you looking for?</h2></div><div class="search-input">'+icon('search',21)+'<input id="global-search" value="'+esc(state.query)+'" placeholder="Search products, brands, ingredients or services" autocomplete="off" autofocus>'+(state.query?'<button class="search-clear-btn" data-action="search-clear" aria-label="Clear search">'+icon('close',16)+'</button>':'')+'</div>'+(!q?suggestionsHtml:'')+'<div class="search-results">'+(results.length?results.map(x=>'<button data-action="search-result" data-id="'+x.id+'" data-type="'+x.type+'"><span>'+icon(x.type==='Service'?'spark':x.type==='Salon'?'salon':'bag',20)+'</span><div><strong>'+esc(x.name)+(!x.inCity?' <small style="font-weight:500;color:var(--muted)">(Outside '+esc(userCity)+')</small>':'')+'</strong><small>'+x.type+(x.brand?' · '+esc(x.brand):'')+(x.category?' · '+esc(shopCategoryLabel(x.category)):'')+(x.area?' · '+esc(x.area):'')+(x.type==='Product'&&x.price?' · '+money(x.price):'')+'</small></div>'+icon('arrow',17)+'</button>').join(''):'<div class="search-empty-box">'+empty('search','No matches for "'+esc(state.query)+'"','Check spelling or explore popular beauty picks below.')+suggestionsHtml+'<div class="search-noresult-actions"><button class="btn btn-outline btn-sm" data-action="search-clear">Clear search</button><button class="btn btn-primary btn-sm" data-action="shop-all">Browse Beauty Store</button></div></div>')+'</div>';
+    const resultsMetaHtml = (!isSearchLoading && matched.length > 0)
+      ? '<div class="search-results-meta"><span>Showing ' + results.length + ' of ' + matched.length + (matched.length === 1 ? ' result' : ' results') + '</span>' + (hasMoreResults ? '<button type="button" class="st-sec-link" data-action="search-view-all">View all</button>' : '') + '</div>'
+      : '';
+    const resultsBodyHtml = isSearchLoading
+      ? '<div class="search-loading-box" role="status" aria-live="polite"><div class="gg-spinner" aria-hidden="true"></div><strong>Loading GlamGo catalog…</strong><span>Fetching live services, salons, and beauty products.</span></div>'
+      : (results.length
+          ? results.map(x=>'<button data-action="search-result" data-id="'+x.id+'" data-type="'+x.type+'"><span>'+icon(x.type==='Service'?'spark':x.type==='Salon'?'salon':'bag',20)+'</span><div><strong>'+esc(x.name)+(!x.inCity?' <small style="font-weight:500;color:var(--muted)">(Outside '+esc(userCity)+')</small>':'')+'</strong><small>'+x.type+(x.brand?' · '+esc(x.brand):'')+(x.category?' · '+esc(shopCategoryLabel(x.category)):'')+(x.area?' · '+esc(x.area):'')+(x.type==='Product'&&x.price?' · '+money(x.price):'')+'</small></div>'+icon('arrow',17)+'</button>').join('') +
+            (hasMoreResults ? '<button type="button" class="search-view-all-btn" data-action="search-view-all">View all ' + matched.length + ' results ' + icon('arrow', 15) + '</button>' : '')
+          : '<div class="search-empty-box">'+empty('search','No matches for "'+esc(state.query)+'"','Check spelling or explore popular beauty picks below.')+suggestionsHtml+'<div class="search-noresult-actions"><button class="btn btn-outline btn-sm" data-action="search-clear">Clear search</button><button class="btn btn-primary btn-sm" data-action="shop-all">Browse Beauty Store</button></div></div>');
+    inner='<div class="modal-head"><p class="eyebrow">EXPLORE GLAMGO</p><h2>What are you looking for?</h2></div><div class="search-input">'+icon('search',21)+'<input id="global-search" value="'+esc(state.query)+'" placeholder="Search products, brands, ingredients or services" autocomplete="off" autofocus>'+(state.query?'<button class="search-clear-btn" data-action="search-clear" aria-label="Clear search">'+icon('close',16)+'</button>':'')+'</div>'+(!q?suggestionsHtml:'')+resultsMetaHtml+'<div class="search-results">'+resultsBodyHtml+'</div>';
+  }
+  else if(state.modal==='support'){
+    inner='<div class="modal-head"><p class="eyebrow">CUSTOMER SUPPORT</p><h2>How can we help?</h2><p>Reach GlamGo customer care directly — no login required.</p></div>' + renderSupportChannelsHtml();
   }
   else if(state.modal==='quick-view'){
     const p = products.find(x => String(x.id) === String(state.quickViewProductId));
@@ -3575,9 +3692,16 @@ function bookingModal(){
   let body = '';
   if(b.step===0){
     const cityHomeServices = services.filter(s => !isPreviewId(s.id) && isServiceAvailableInCity(s, userCity) && matchesAudience(s));
+    const salonMatched = salon
+      ? (salonMenu.length
+          ? salonMenu.filter(matchesAudience)
+          : (cityHomeServices.filter(s => salon.services.includes(s.category)).length
+              ? cityHomeServices.filter(s => salon.services.includes(s.category))
+              : services.filter(s => !isPreviewId(s.id) && salon.services.includes(s.category) && matchesAudience(s))))
+      : [];
     const list0 = b.type==='home'
-      ? cityHomeServices
-      : (salonMenu.length ? salonMenu.filter(matchesAudience) : cityHomeServices.filter(s=>salon&&salon.services.includes(s.category)));
+      ? (cityHomeServices.length ? cityHomeServices : services.filter(s => !isPreviewId(s.id) && matchesAudience(s)))
+      : (salonMatched.length ? salonMatched : services.filter(s => !isPreviewId(s.id) && matchesAudience(s)));
     body='<h3>Choose a service</h3>'+(salon?'<p class="booking-hint">'+(salonMenu.length?'Select a service from '+esc(salon.name)+'’s menu.':'Select a service in one of '+esc(salon.name)+'’s categories.')+'</p>':'<p class="booking-hint">Select the treatment you would like to book.</p>')+'<div class="booking-options">'+(list0.length?list0.map(s=>'<button type="button" class="'+(b.serviceId===s.id?'selected':'')+'" data-action="booking-service" data-id="'+esc(s.id)+'"><span><strong>'+esc(s.name)+'</strong><small>'+esc(s.duration)+' · '+esc(s.category)+(s.professional_name?' · By '+esc(s.professional_name):'')+'</small></span><b>'+money(s.price)+'</b></button>').join(''):'<p>No services are available for this selection right now.</p>')+'</div>';
   }
   if(b.step===1){
@@ -3721,7 +3845,16 @@ function floatingConciergeDock() {
 function aiChatDrawer() {
   if (state.view === 'admin') return '';
   const messages = (state.aiChatMessages && state.aiChatMessages.length) ? state.aiChatMessages : [getAiWelcomeMessage()];
-  const hasConversation = Boolean(state.aiChatMessages && state.aiChatMessages.some(m => m.sender === 'user'));
+  if (isStitchMobileMode()) {
+    return renderStitchAiConcierge({
+      state,
+      messages,
+      whatsappUrl: conciergeContextWaUrl(),
+      icon,
+      esc,
+    });
+  }
+  const hasConversation = Boolean((state.aiChatMessages && state.aiChatMessages.some(m => m.sender === 'user')) || state.aiChatBusy);
   const suggestions = getAiQuickSuggestions();
   return '<div class="ai-chat-drawer ' + (state.aiChatOpen ? 'open' : '') + '" role="dialog" aria-modal="true" aria-label="GlamGo AI Concierge">' +
     '<div class="ai-chat-header">' +
@@ -3730,34 +3863,13 @@ function aiChatDrawer() {
         '<div><h4>GlamGo AI Concierge</h4><p>Online · ' + esc(currentLocationCity()) + ' · Beauty Advisor</p></div>' +
       '</div>' +
       '<div class="ai-chat-actions">' +
-        (hasConversation ? '<button type="button" class="ai-chat-reset-btn" data-action="ai-chat-reset" title="Start new chat">New</button>' : '') +
+        '<button type="button" id="ai-chat-reset-btn" class="ai-chat-reset-btn" data-action="ai-chat-reset" title="Start new chat"' + (hasConversation ? '' : ' style="display:none"') + '>New</button>' +
         '<a href="' + esc(conciergeContextWaUrl()) + '" target="_blank" rel="noopener noreferrer" class="ai-wa-link" title="Open WhatsApp">' + icon('whatsapp', 14) + ' WhatsApp</a>' +
         '<button type="button" class="ai-chat-close-btn" data-action="toggle-ai-chat" aria-label="Close chat">' + icon('close', 18) + '</button>' +
       '</div>' +
     '</div>' +
     '<div class="ai-chat-body" id="ai-chat-body">' +
-      messages.map(m =>
-        '<div class="ai-msg msg-' + m.sender + '">' +
-          '<div class="ai-bubble">' + esc(m.text).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>') + '</div>' +
-          (m.actions && m.actions.length ?
-            '<div class="ai-actions-wrap">' +
-              m.actions.map(act => {
-                const url = act.url ? safeHttpUrl(act.url) : '';
-                if (url) {
-                  return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" class="ai-action-btn ai-action-wa">' + icon('whatsapp', 14) + ' ' + esc(act.label) + ' ↗</a>';
-                }
-                return '<button type="button" class="ai-action-btn" data-action="' + esc(act.action || 'ai-prompt') + '"' +
-                  (act.id ? ' data-id="' + esc(act.id) + '"' : '') +
-                  (act.service_id ? ' data-service-id="' + esc(act.service_id) + '"' : '') +
-                  (act.target ? ' data-target="' + esc(act.target) + '"' : '') +
-                  (act.prompt ? ' data-prompt="' + esc(act.prompt) + '"' : '') +
-                  '>' + esc(act.label) + ' →</button>';
-              }).join('') +
-            '</div>' : '') +
-          '<span class="ai-time">' + esc(m.time || 'Just now') + '</span>' +
-        '</div>'
-      ).join('') +
-      (state.aiChatBusy ? '<div class="ai-msg msg-ai"><div class="ai-bubble ai-typing-bubble">Curating the best match for you…</div></div>' : '') +
+      renderDesktopAiMessagesHtml(messages) +
     '</div>' +
     '<div class="ai-chat-suggestions">' +
       suggestions.map(([label, prompt, ic]) =>
@@ -3765,10 +3877,119 @@ function aiChatDrawer() {
       ).join('') +
     '</div>' +
     '<form class="ai-chat-input-bar" id="ai-chat-form">' +
-      '<input type="text" id="ai-chat-input" placeholder="Ask about treatments, salons, products, budget…" autocomplete="off" />' +
-      '<button type="submit" class="ai-send-btn" aria-label="Send message"' + (state.aiChatBusy ? ' disabled' : '') + '>' + icon('arrow', 18) + '</button>' +
+      '<input type="text" id="ai-chat-input" value="' + esc(state.aiChatDraft || '') + '" placeholder="Ask about treatments, salons, products, budget…" autocomplete="off" />' +
+      '<button type="submit" id="ai-chat-send-btn" class="ai-send-btn" aria-label="Send message"' + (state.aiChatBusy ? ' disabled' : '') + '>' + icon('arrow', 18) + '</button>' +
     '</form>' +
   '</div>';
+}
+
+function renderDesktopAiMessagesHtml(messages) {
+  return messages.map(m =>
+    '<div class="ai-msg msg-' + m.sender + '">' +
+      '<div class="ai-bubble">' + esc(m.text).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>') + '</div>' +
+      (m.actions && m.actions.length ?
+        '<div class="ai-actions-wrap">' +
+          m.actions.map(act => {
+            const url = act.url ? safeHttpUrl(act.url) : '';
+            if (url) {
+              return '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" class="ai-action-btn ai-action-wa">' + icon('whatsapp', 14) + ' ' + esc(act.label) + ' ↗</a>';
+            }
+            return '<button type="button" class="ai-action-btn" data-action="' + esc(act.action || 'ai-prompt') + '"' +
+              (act.id ? ' data-id="' + esc(act.id) + '"' : '') +
+              (act.service_id ? ' data-service-id="' + esc(act.service_id) + '"' : '') +
+              (act.target ? ' data-target="' + esc(act.target) + '"' : '') +
+              (act.prompt ? ' data-prompt="' + esc(act.prompt) + '"' : '') +
+              '>' + esc(act.label) + ' →</button>';
+          }).join('') +
+        '</div>' : '') +
+      '<span class="ai-time">' + esc(m.time || 'Just now') + '</span>' +
+    '</div>'
+  ).join('') +
+  (state.aiChatBusy ? '<div class="ai-msg msg-ai"><div class="ai-bubble ai-typing-bubble">Curating the best match for you…</div></div>' : '');
+}
+
+function renderStitchAiMessagesHtml(messages) {
+  return messages.map(m => {
+    const isUser = m.sender === 'user' || m.role === 'user';
+    return (
+      '<div class="st-ai-bubble ' + (isUser ? 'user' : 'bot') + '">' +
+        '<div>' + esc(m.text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>') + '</div>' +
+        (Array.isArray(m.actions) && m.actions.length
+          ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">' +
+              m.actions.map(act => {
+                const href = act.url || act.href;
+                return href
+                  ? '<a class="st-pill-cta" href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(act.label) + ' ↗</a>'
+                  : '<button type="button" class="st-pill-cta" data-action="' + esc(act.action || 'ai-prompt') + '"' + (act.id ? ' data-id="' + esc(act.id) + '"' : '') + (act.prompt ? ' data-prompt="' + esc(act.prompt) + '"' : '') + '>' + esc(act.label) + ' →</button>';
+              }).join('') +
+            '</div>'
+          : '') +
+      '</div>'
+    );
+  }).join('') +
+  (state.aiChatBusy ? '<div class="st-ai-bubble bot">Curating recommendations for you…</div>' : '');
+}
+
+let aiChatSessionToken = 0;
+let aiChatAbortController = null;
+
+function syncAiChatDom() {
+  const bodyEl = document.getElementById('ai-chat-body');
+  if (!bodyEl) {
+    render();
+    return;
+  }
+  const messages = (state.aiChatMessages && state.aiChatMessages.length)
+    ? state.aiChatMessages
+    : [getAiWelcomeMessage()];
+  const isStitchOverlay = Boolean(bodyEl.closest('.st-ai-overlay'));
+  bodyEl.innerHTML = isStitchOverlay
+    ? renderStitchAiMessagesHtml(messages)
+    : renderDesktopAiMessagesHtml(messages);
+  bodyEl.scrollTop = bodyEl.scrollHeight;
+
+  const hasConversation = Boolean((state.aiChatMessages && state.aiChatMessages.some(m => m.sender === 'user')) || state.aiChatBusy);
+  const resetBtn = document.getElementById('ai-chat-reset-btn');
+  if (resetBtn) resetBtn.style.display = hasConversation ? '' : 'none';
+
+  const sendBtn = document.getElementById('ai-chat-send-btn');
+  if (sendBtn) sendBtn.disabled = Boolean(state.aiChatBusy);
+}
+
+let otpResendTimerId = null;
+
+function getOtpCooldownSeconds() {
+  const remaining = Math.ceil((Number(state.otpResendUntil || 0) - Date.now()) / 1000);
+  return remaining > 0 ? remaining : 0;
+}
+
+function syncOtpResendButtonDom() {
+  const btn = document.getElementById('otp-resend-btn');
+  const remaining = getOtpCooldownSeconds();
+  if (btn) {
+    const label = btn.dataset.resendLabel || 'Resend OTP';
+    btn.disabled = remaining > 0;
+    btn.textContent = remaining > 0 ? `${label} in ${remaining}s` : label;
+  }
+  if (remaining <= 0 && otpResendTimerId) {
+    clearInterval(otpResendTimerId);
+    otpResendTimerId = null;
+  }
+}
+
+function startOtpCooldown(seconds = 30) {
+  state.otpResendUntil = Date.now() + seconds * 1000;
+  if (otpResendTimerId) clearInterval(otpResendTimerId);
+  syncOtpResendButtonDom();
+  otpResendTimerId = setInterval(syncOtpResendButtonDom, 1000);
+}
+
+function stopOtpCooldown() {
+  state.otpResendUntil = 0;
+  if (otpResendTimerId) {
+    clearInterval(otpResendTimerId);
+    otpResendTimerId = null;
+  }
 }
 
 function buildLocalAiReply(q) {
@@ -3861,6 +4082,11 @@ function buildLocalAiReply(q) {
 async function handleAiUserMessage(query) {
   const q = String(query || '').trim();
   if (!q || state.aiChatBusy) return;
+  const myToken = aiChatSessionToken;
+  if (aiChatAbortController) {
+    try { aiChatAbortController.abort(); } catch {}
+  }
+  aiChatAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (!state.aiChatMessages) state.aiChatMessages = [getAiWelcomeMessage()];
   const history = state.aiChatMessages
@@ -3873,11 +4099,7 @@ async function handleAiUserMessage(query) {
     time: now
   });
   state.aiChatBusy = true;
-  render();
-  setTimeout(() => {
-    const el = document.getElementById('ai-chat-body');
-    if (el) el.scrollTop = el.scrollHeight;
-  }, 30);
+  syncAiChatDom();
 
   let replyPayload;
   try {
@@ -3887,14 +4109,18 @@ async function handleAiUserMessage(query) {
       city: currentLocationCity(),
       audience: state.audience || 'women',
       experience: state.experience || 'home',
-      history
+      history,
+      signal: aiChatAbortController?.signal,
     });
-  } catch {
+  } catch (err) {
+    if (myToken !== aiChatSessionToken || err?.name === 'AbortError') return;
     replyPayload = buildLocalAiReply(q);
-  } finally {
-    state.aiChatBusy = false;
   }
 
+  // If user started a New Chat while AI was responding, ignore stale reply completely
+  if (myToken !== aiChatSessionToken) return;
+
+  state.aiChatBusy = false;
   state.aiChatMessages.push({
     sender: 'ai',
     text: replyPayload?.reply || "I'm here to help you book beauty treatments or connect on WhatsApp.",
@@ -3902,22 +4128,159 @@ async function handleAiUserMessage(query) {
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   });
 
-  render();
-  setTimeout(() => {
-    const el = document.getElementById('ai-chat-body');
-    if (el) el.scrollTop = el.scrollHeight;
-    document.getElementById('ai-chat-input')?.focus();
-  }, 50);
+  syncAiChatDom();
 }
 
 const offlineBannerHtml = () => state.isOffline
   ? '<div class="offline-status-banner" role="status"><span>You appear offline. Check your connection to load live prices and bookings.</span><button type="button" class="offline-retry-btn" data-action="retry-connection">Retry</button></div>'
   : '';
 
+function renderStitchFilterDrawer() {
+  if (!state.filterDrawerOpen) return '';
+  const exp = state.filterDrawerDraft?.exp || (state.mobileTab === 'shop' ? 'shop' : (state.experience || 'home'));
+  const liveFilters = getFiltersForExp(exp);
+  const draft = state.filterDrawerDraft || liveFilters;
+  const userCity = currentLocationCity();
+  const isMen = isMenExperience();
+  let opts = {};
+  if (exp === 'home') {
+    const cityServices = services.filter(s => isServiceAvailableInCity(s, userCity) && isVisibleInAudience(s));
+    opts = {
+      categories: isMen ? ['All','Hair','Skin','Spa','Packages','Beard'] : homeCategories.filter(c => c !== 'Beard'),
+      countDraftMatches: d => getFilteredHomeServices(cityServices, d).length,
+    };
+  } else if (exp === 'salon') {
+    const citySalons = salons
+      .filter(s => String(s.city || normalizeCity(s.area) || '').toLowerCase() === userCity.toLowerCase() && isVisibleInAudience(s))
+      .map(enrichSalonWithDistance);
+    opts = {
+      categories: isMen ? ['All','Hair','Skin','Spa','Beard'] : salonCategories.filter(c => c !== 'Beard'),
+      hasDistances: citySalons.some(s => s.distanceKm != null),
+      countDraftMatches: d => getFilteredSalons(citySalons, d).length,
+    };
+  } else {
+    const audienceProducts = products.filter(isVisibleInAudience);
+    const brands = ['All', ...Array.from(new Set(audienceProducts.map(p => p.brand).filter(Boolean))).sort()];
+    opts = {
+      categories: isMen ? shopCategories : shopCategories.filter(c => c !== 'Beard Care'),
+      collections: shopCollections,
+      brands,
+      countDraftMatches: d => getFilteredShopProducts(audienceProducts, d).length,
+    };
+  }
+  const draftMatches = opts.countDraftMatches ? opts.countDraftMatches(draft) : null;
+  return '<div class="filter-drawer-backdrop" data-action="exp-filter-drawer-close"></div>' +
+    '<div id="exp-filter-drawer" class="filter-drawer" role="dialog" aria-modal="true" aria-labelledby="filter-drawer-title">' +
+      '<div class="filter-drawer-head">' +
+        '<h3 id="filter-drawer-title">Filter &amp; sort</h3>' +
+        '<button type="button" class="filter-drawer-close" data-action="exp-filter-drawer-close" aria-label="Close filters">' + icon('close', 20) + '</button>' +
+      '</div>' +
+      '<div class="filter-drawer-body">' + renderFilterFieldsHtml(exp, draft, opts, true) + '</div>' +
+      '<div class="filter-drawer-footer">' +
+        '<button type="button" class="btn btn-outline" data-action="exp-filter-drawer-reset" data-exp="' + exp + '">Reset</button>' +
+        '<button type="button" class="btn btn-primary" data-action="exp-filter-drawer-apply" data-exp="' + exp + '">Apply' + (draftMatches !== null ? ' (' + draftMatches + ')' : '') + '</button>' +
+      '</div>' +
+    '</div>';
+}
+
+function renderStitchMobileLanding() {
+  const userCity = currentLocationCity();
+  const isMen = isMenExperience();
+  const tab = state.mobileTab || 'home';
+  const cityServicesAll = services.filter(s => isServiceAvailableInCity(s, userCity) && isVisibleInAudience(s));
+  const filteredServices = getFilteredHomeServices(cityServicesAll);
+  const cityPros = professionals.filter(p => isProAvailableInCity(p, userCity) && isVisibleInAudience(p));
+  const citySalonsAll = salons
+    .filter(s => String(s.city || normalizeCity(s.area) || '').toLowerCase() === userCity.toLowerCase() && isVisibleInAudience(s))
+    .map(enrichSalonWithDistance);
+  const filteredSalons = getFilteredSalons(citySalonsAll);
+  const audienceProducts = products.filter(isVisibleInAudience);
+  const filteredProducts = getFilteredShopProducts(audienceProducts);
+  const isServiceableCity = userCity.toLowerCase() === 'bengaluru' || cityServicesAll.length > 0 || citySalonsAll.length > 0;
+
+  if (tab === 'shop') {
+    const cats = isMen ? shopCategories : shopCategories.filter(c => c !== 'Beard Care');
+    return renderStitchBeautyStore({
+      state,
+      products: filteredProducts,
+      categories: cats,
+      loading: !products.length && state.catalogFeedsLoading.products,
+      error: !products.length && state.catalogErrors.products,
+      money,
+      icon,
+      esc,
+    });
+  }
+
+  if (tab === 'explore') {
+    const mode = state.experience === 'salon' ? 'salon' : 'home';
+    const cats = mode === 'salon'
+      ? (isMen ? ['All','Hair','Skin','Spa',...(citySalonsAll.some(s => Array.isArray(s.services) && s.services.includes('Beard')) ? ['Beard'] : [])] : salonCategories.filter(c => c !== 'Beard'))
+      : (isMen ? ['All','Hair','Skin','Spa','Packages',...(cityServicesAll.some(s => s.category === 'Beard') ? ['Beard'] : [])] : homeCategories.filter(c => c !== 'Beard'));
+    return renderStitchExplore({
+      state,
+      services: filteredServices,
+      salons: filteredSalons,
+      categories: cats,
+      userCity,
+      isServiceableCity: mode === 'home' ? (userCity.toLowerCase() === 'bengaluru' || cityServicesAll.length > 0) : isServiceableCity,
+      loading: mode === 'salon' ? (!salons.length && state.catalogFeedsLoading.salons) : (!services.length && state.catalogFeedsLoading.services),
+      error: mode === 'salon' ? (!salons.length && state.catalogErrors.salons) : (!services.length && state.catalogErrors.services),
+      money,
+      icon,
+      esc,
+    });
+  }
+
+  return renderStitchHomeFeed({
+    state,
+    services: filteredServices.length ? filteredServices : cityServicesAll,
+    professionals: cityPros,
+    salons: filteredSalons.length ? filteredSalons : citySalonsAll,
+    products: filteredProducts.length ? filteredProducts : audienceProducts,
+    userCity,
+    isServiceableCity,
+    money,
+    icon,
+    esc,
+  });
+}
+
+let lockedScrollY = 0;
+let lockedScrollView = null;
+let isScrollLocked = false;
+function setBodyScrollLock(locked) {
+  const shouldLock = Boolean(locked);
+  document.documentElement.classList.toggle('modal-open', shouldLock);
+  document.body.classList.toggle('modal-open', shouldLock);
+  if (shouldLock && !isScrollLocked) {
+    lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    lockedScrollView = state.view;
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${lockedScrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+    document.body.style.width = '100%';
+    isScrollLocked = true;
+  } else if (!shouldLock && isScrollLocked) {
+    const sameView = lockedScrollView === state.view;
+    document.body.style.position = '';
+    document.body.style.top = '';
+    document.body.style.left = '';
+    document.body.style.right = '';
+    document.body.style.width = '';
+    isScrollLocked = false;
+    window.scrollTo({ top: sameView ? lockedScrollY : 0, left: 0, behavior: 'instant' });
+  }
+}
+
 function render(){
   const customerTheme = ['landing','service-detail','salon-detail','product-detail','account','cart','checkout','order-success','tracking','booking-success'].includes(state.view);
   const menThemeActive = customerTheme && isMenExperience();
+  const stitchMobile = isStitchMobileMode();
   document.body.classList.toggle('theme-men', menThemeActive);
+  document.body.classList.toggle('st-mobile-shell', stitchMobile);
+  document.body.classList.toggle('st-splash-active', stitchMobile && state.view === 'splash');
   void syncNativeStatusBar(menThemeActive ? 'men' : 'women');
   if (state.modal !== 'location' && locationDraft) { locationDraft = null; locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); }
   destroyActiveMaps();
@@ -3931,14 +4294,31 @@ function render(){
         errorMsg: state.appShareError,
         esc
       });
-    document.body.classList.toggle('modal-open', Boolean(state.appDownloadModal));
+    setBodyScrollLock(Boolean(state.appDownloadModal));
     return;
   }
-  if(state.view === 'auth' || (!state.signedIn && PROTECTED_VIEWS.has(state.view))){ app.innerHTML = offlineBannerHtml() + auth(); document.body.classList.remove('modal-open'); return; }
-  if(state.view === 'onboarding'){ app.innerHTML = offlineBannerHtml() + onboarding(); document.body.classList.remove('modal-open'); return; }
+  if(state.view === 'splash' && stitchMobile){
+    void syncNativeStatusBar('men');
+    app.innerHTML = renderStitchSplash();
+    setBodyScrollLock(false);
+    return;
+  }
+  if(state.view === 'auth' || (!state.signedIn && PROTECTED_VIEWS.has(state.view))){
+    app.innerHTML = offlineBannerHtml() + (stitchMobile ? renderStitchAuth({ state, otpCooldown: getOtpCooldownSeconds(), icon, esc }) : auth());
+    setBodyScrollLock(false);
+    return;
+  }
+  if(state.view === 'onboarding'){
+    app.innerHTML = offlineBannerHtml() + (stitchMobile ? renderStitchOnboarding({ state, icon, esc }) : onboarding());
+    setBodyScrollLock(false);
+    return;
+  }
   if(state.view === 'partner'){
-    app.innerHTML = offlineBannerHtml() + partnerPage() + modal();
-    document.body.classList.toggle('modal-open', !!state.modal);
+    const partnerMobileWrap = '<div class="st-shell">' +
+      '<header class="st-subhead"><div class="st-subhead-left"><button type="button" class="st-back-circle" data-action="stitch-tab" data-id="profile">←</button><h1>Partner Portal</h1></div><span class="st-sage-pill">' + esc(state.partnerRole || 'Partner') + '</span></header>' +
+      partnerPage() + '</div>' + renderStitchBottomNav({ state, cartCount: countCart(), icon });
+    app.innerHTML = offlineBannerHtml() + (stitchMobile ? partnerMobileWrap : partnerPage()) + modal();
+    setBodyScrollLock(Boolean(state.modal));
     return;
   }
   if(state.view === 'admin'){
@@ -3946,13 +4326,15 @@ function render(){
       toast('Unauthorized access. Administrator privileges required.');
       state.view = 'landing';
     } else {
-      app.innerHTML = offlineBannerHtml() + adminPage() + modal();
-      document.body.classList.toggle('modal-open', !!state.modal);
+      const adminMobileWrap = '<div class="st-shell">' +
+        '<header class="st-subhead"><div class="st-subhead-left"><button type="button" class="st-back-circle" data-action="stitch-tab" data-id="profile">←</button><h1>Operations &amp; Moderation</h1></div><span class="st-sage-pill">Admin</span></header>' +
+        adminPage() + '</div>' + renderStitchBottomNav({ state, cartCount: countCart(), icon });
+      app.innerHTML = offlineBannerHtml() + (stitchMobile ? adminMobileWrap : adminPage()) + modal();
+      setBodyScrollLock(Boolean(state.modal));
       return;
     }
   }
   const activeExp = state.experience || 'home';
-  let page = state.view==='landing' ? (activeExp==='home'?homePage():activeExp==='salon'?salonPage():shopPage()) : state.view==='service-detail'?serviceDetail():state.view==='salon-detail'?salonDetail():state.view==='product-detail'?productDetail():state.view==='account'?account():state.view==='cart'?cartPage():state.view==='checkout'?checkoutPage():state.view==='order-success'?orderSuccess():state.view==='tracking'?trackingPage():state.view==='booking-success'?bookingSuccess():state.view==='partner'?partnerPage():homePage();
   const appBannerHtml = renderAppDownloadBanner(state.appBannerDismissed);
   const appModalHtml = renderAppDownloadModal({
     open: state.appDownloadModal,
@@ -3961,8 +4343,133 @@ function render(){
     errorMsg: state.appShareError,
     esc
   });
-  app.innerHTML = offlineBannerHtml() + appBannerHtml + (isDemoCatalogue ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>' : hasLocalDemo ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>' : '') + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
-  document.body.classList.toggle('modal-open', Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal));
+  const demoNoticeHtml = isDemoCatalogue
+    ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>'
+    : hasLocalDemo
+      ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>'
+      : '';
+
+  if (stitchMobile) {
+    const cartCount = countCart();
+    const userCity = currentLocationCity();
+    let stitchContent = '';
+    let showBottomNav = true;
+    let showConciergeDock = false;
+
+    if (state.view === 'landing') {
+      stitchContent = renderStitchTopBar({ state, userCity, cartCount, isShopTab: state.mobileTab === 'shop', icon, esc }) + renderStitchMobileLanding();
+      showConciergeDock = true;
+    } else if (state.view === 'service-detail') {
+      const svc = services.find(x => String(x.id) === String(state.selectedService));
+      stitchContent = renderStitchServiceDetail({
+        service: svc,
+        state,
+        userCity,
+        reviewsHtml: svc ? listingReviewSection('service', svc.id) : '',
+        money,
+        icon,
+        esc,
+      });
+      showBottomNav = false;
+    } else if (state.view === 'salon-detail') {
+      const rawSalon = salons.find(x => String(x.id) === String(state.selectedSalon));
+      const enriched = rawSalon ? enrichSalonWithDistance(rawSalon) : null;
+      const gallery = enriched ? getSalonGalleryImages(enriched) : [];
+      const activeIdx = gallery.length ? (((Number(state.salonGalleryIndex) || 0) % gallery.length + gallery.length) % gallery.length) : 0;
+      const menuServices = enriched && Array.isArray(enriched.menu_services) ? enriched.menu_services.filter(matchesAudience) : [];
+      stitchContent = renderStitchSalonDetail({
+        salon: enriched,
+        gallery,
+        activeIdx,
+        menuServices,
+        reviewsHtml: enriched ? listingReviewSection('salon', enriched.id) : '',
+        money,
+        icon,
+        esc,
+      });
+      showBottomNav = false;
+    } else if (state.view === 'product-detail') {
+      const prod = products.find(x => String(x.id) === String(state.selectedProduct));
+      const prodRev = prod && state.productReviews?.[prod.id];
+      const reviewsHtml = !prodRev || prodRev.loading
+        ? '<p style="margin:0">Loading customer reviews…</p>'
+        : !prodRev.items?.length
+          ? '<p style="margin:0">No customer reviews yet.</p>'
+          : prodRev.items.map(r => '<div style="padding:8px 0;border-bottom:1px solid var(--st-hairline)"><strong>' + esc(r.user_name || 'Verified Buyer') + ' · ' + esc(r.rating) + '★</strong>' + (r.comment ? '<p style="margin:4px 0 0">' + esc(r.comment) + '</p>' : '') + '</div>').join('');
+      const sellerName = prod?.seller_name || state.productOffers?.[prod?.id]?.offers?.[0]?.seller_name || '';
+      stitchContent = renderStitchProductDetail({
+        product: prod,
+        state,
+        userCity,
+        discountPct: prod ? getDiscountPct(prod) : 0,
+        sellerName,
+        reviewsHtml,
+        money,
+        icon,
+        esc,
+      });
+      showBottomNav = false;
+    } else if (state.view === 'cart') {
+      const entries = getCartEntries();
+      const subtotal = entries.reduce((sum, e) => sum + e.lineTotal, 0);
+      const shipping = entries.length ? (subtotal >= 1500 ? 0 : 100) : 0;
+      const discount = Math.min(subtotal, Number(state.couponDiscount || 0));
+      const total = Math.max(0, subtotal + shipping - discount);
+      stitchContent = renderStitchCart({ entries, state, subtotal, shipping, discount, total, money, icon, esc });
+      showBottomNav = false;
+    } else if (state.view === 'checkout') {
+      const entries = getCartEntries();
+      const subtotal = entries.reduce((sum, e) => sum + e.lineTotal, 0);
+      const resData = state.pendingReservation?.data;
+      const shipping = resData && resData.total_shipping != null ? Number(resData.total_shipping) : (entries.length ? (subtotal >= 1500 ? 0 : 100) : 0);
+      const discount = Math.min(subtotal, Number(state.couponDiscount || 0));
+      const afterCoupon = Math.max(0, subtotal + shipping - discount);
+      const walletDeduction = state.applyWalletCredit ? Math.min(afterCoupon, Number(state.walletCredits || 0)) : 0;
+      const total = Math.max(0, afterCoupon - walletDeduction);
+      stitchContent = renderStitchCheckout({ entries, state, subtotal, shipping, discount, walletDeduction, total, money, icon, esc });
+      showBottomNav = false;
+    } else if (state.view === 'booking-success') {
+      stitchContent = renderStitchConfirmation({ kind: 'booking', record: state.bookings?.[0] || null, formatDate, money, icon, esc });
+      showBottomNav = false;
+    } else if (state.view === 'order-success') {
+      stitchContent = renderStitchConfirmation({ kind: 'order', record: state.orders?.[0] || null, formatDate, money, icon, esc });
+      showBottomNav = false;
+    } else if (state.view === 'tracking') {
+      const ord = (state.orders || []).find(o => String(o.id) === String(state.trackingId)) || state.orders?.[0] || null;
+      stitchContent = renderStitchTracking({ order: ord, formatDate, money, esc });
+    } else if (state.view === 'account') {
+      const subHeader = (title) =>
+        '<header class="st-subhead"><div class="st-subhead-left"><button type="button" class="st-back-circle" data-action="account-tab" data-id="Overview">←</button><h1>' + esc(title) + '</h1></div></header>';
+      if (state.accountTab === 'Overview') {
+        stitchContent = renderStitchTopBar({ state, userCity, cartCount, isShopTab: false, icon, esc }) + renderStitchProfileHub({ state, money, icon, esc });
+      } else if (state.accountTab === 'My bookings' || state.accountTab === 'My orders') {
+        stitchContent = renderStitchTopBar({ state, userCity, cartCount, isShopTab: false, icon, esc }) + renderStitchBookingsOverview({ state, formatDate, money, icon, esc });
+      } else if (state.accountTab === 'Wishlist') {
+        stitchContent = subHeader('Saved & Wishlist') + renderStitchWishlist({ state, services, salons, products, money, icon, esc });
+      } else if (state.accountTab === 'Notifications') {
+        stitchContent = subHeader('Notifications') + renderStitchNotifications({ state, icon, esc });
+      } else if (state.accountTab === 'Saved addresses') {
+        stitchContent = subHeader('Saved Addresses') + renderStitchAddresses({ state, icon, esc });
+      } else if (state.accountTab === 'Coupons & rewards') {
+        stitchContent = subHeader('Wallet & Rewards') + renderStitchWalletRewards({ state, money, icon, esc });
+      } else {
+        stitchContent = subHeader(state.accountTab) + account();
+      }
+    } else {
+      stitchContent = renderStitchTopBar({ state, userCity, cartCount, isShopTab: false, icon, esc }) + renderStitchMobileLanding();
+    }
+
+    app.innerHTML = offlineBannerHtml() + demoNoticeHtml + '<div class="st-shell">' + stitchContent + '</div>' + (showBottomNav ? renderStitchBottomNav({ state, cartCount, icon }) : '') + renderStitchFilterDrawer() + modal() + appModalHtml + (showConciergeDock ? floatingConciergeDock() : '') + aiChatDrawer();
+    setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal || state.aiChatOpen));
+    if (state.modal === 'location') {
+      void mountLocationPickerMap();
+    }
+    return;
+  }
+
+  let page = state.view==='landing' ? (activeExp==='home'?homePage():activeExp==='salon'?salonPage():shopPage()) : state.view==='service-detail'?serviceDetail():state.view==='salon-detail'?salonDetail():state.view==='product-detail'?productDetail():state.view==='account'?account():state.view==='cart'?cartPage():state.view==='checkout'?checkoutPage():state.view==='order-success'?orderSuccess():state.view==='tracking'?trackingPage():state.view==='booking-success'?bookingSuccess():state.view==='partner'?partnerPage():homePage();
+  app.innerHTML = offlineBannerHtml() + appBannerHtml + demoNoticeHtml + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
+  setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal));
   if(state.modal === 'location'){
     void mountLocationPickerMap();
   }
@@ -3980,8 +4487,8 @@ function openBooking(type, itemId, serviceId = null, pro = null){
     type,
     itemId,
     serviceId: selectedService,
-    professional: pro || null,
-    date: type === 'salon' ? state.salonDate : null,
+    professional: pro || 'Any available expert',
+    date: (type === 'salon' && state.salonDate) ? state.salonDate : (dateOptions()[0]?.value || null),
     time: null,
     addons: [],
     step: selectedService ? 1 : 0
@@ -3994,14 +4501,23 @@ let scrollLockUntil = 0;
 const addedCartTimers = {};
 async function action(el){
   const a = el.dataset.action, id = el.dataset.id;
-  if (el.closest('.ai-chat-drawer') && !['toggle-ai-chat', 'ai-prompt', 'ai-chat-reset'].includes(a)) {
+  if (el.closest('.ai-chat-drawer, .st-ai-overlay') && !['toggle-ai-chat', 'ai-prompt', 'ai-chat-reset'].includes(a)) {
     state.aiChatOpen = false;
   }
   if ((a === 'buy-now' && isPreviewId(id)) || (a === 'checkout' && Object.keys(state.cart || {}).some(key => isPreviewId(parseCartKey(key).productId)))) { toast('Remove demo items before checking out with real products.'); return; }
   if(isDemoCatalogue && ['book-home','book-salon','book-pro','checkout','buy-now'].includes(a)){ toast('Demo listings are for preview only. Booking and checkout are unavailable.'); return; }
   if(a==='ai-chat-reset'){
+    aiChatSessionToken += 1;
+    if (aiChatAbortController) {
+      try { aiChatAbortController.abort(); } catch {}
+      aiChatAbortController = null;
+    }
+    state.aiChatBusy = false;
     state.aiChatMessages = null;
-    render();
+    state.aiChatDraft = '';
+    const inputEl = document.getElementById('ai-chat-input');
+    if (inputEl) inputEl.value = '';
+    syncAiChatDom();
     document.getElementById('ai-chat-input')?.focus();
     return;
   }
@@ -4145,7 +4661,7 @@ async function action(el){
     state.filterDrawerOpen = false;
     state.filterDrawerDraft = null;
     render();
-    document.getElementById('exp-filter-trigger')?.focus();
+    document.getElementById('exp-filter-trigger')?.focus({ preventScroll: true });
   }
   else if(a==='exp-filter-drawer-reset'){
     const exp = el.dataset.exp || state.filterDrawerDraft?.exp || state.experience || 'shop';
@@ -4223,7 +4739,151 @@ async function action(el){
     render();
     toast((variant ? variant + ' added' : 'Added') + ' to your beauty bag');
   }
-  else if(a==='location'){ state.mobileMenu=false; state.menu=false; locationDraft={ label: state.location, city: state.locationCity || '', coords: state.userCoords, pending: false }; state.modal='location'; render(); }
+  else if(a==='location' || a==='location-open'){ state.mobileMenu=false; state.menu=false; locationDraft={ label: state.location, city: state.locationCity || '', coords: state.userCoords, pending: false }; state.modal='location'; render(); }
+  else if(a==='switch-to-bengaluru'){
+    state.location='Indiranagar, Bengaluru';
+    state.locationCity='Bengaluru';
+    state.userCoords=AREA_COORDS.indiranagar || AREA_COORDS.bengaluru;
+    state.salonDistanceFilter='all';
+    state.modal=null;
+    persist();
+    void loadCatalogFeeds();
+    render();
+    toast('Switched to Indiranagar, Bengaluru');
+  }
+  else if(a==='stitch-tab'){
+    state.mobileMenu=false; state.menu=false; state.modal=null;
+    if(id==='home'){
+      state.mobileTab='home';
+      state.view='landing';
+      render();
+      window.scrollTo({top:0,behavior:'instant'});
+    } else if(id==='explore'){
+      state.mobileTab='explore';
+      if(state.experience==='shop') state.experience='home';
+      state.view='landing';
+      persist();
+      render();
+      window.scrollTo({top:0,behavior:'instant'});
+    } else if(id==='shop'){
+      state.mobileTab='shop';
+      state.experience='shop';
+      state.view='landing';
+      persist();
+      render();
+      window.scrollTo({top:0,behavior:'instant'});
+    } else if(id==='bookings'){
+      if(!requireAuth({ view: 'account', accountTab: 'My bookings' }, 'Sign in to view your bookings and orders')) return;
+      state.mobileTab='bookings';
+      state.accountTab='My bookings';
+      navigate('account');
+    } else if(id==='profile'){
+      if(!requireAuth({ view: 'account', accountTab: 'Overview' }, 'Sign in to view your GlamGo profile')) return;
+      state.mobileTab='profile';
+      state.accountTab='Overview';
+      navigate('account');
+    }
+  }
+  else if(a==='stitch-explore-mode'){
+    state.mobileTab='explore';
+    state.experience=(id==='salon'?'salon':'home');
+    state.view='landing';
+    persist();
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-open-filters'){
+    const exp = state.mobileTab === 'shop' ? 'shop' : (state.experience || 'home');
+    state.mobileMenu = false;
+    state.filterDrawerDraft = { ...getFiltersForExp(exp) };
+    state.filterDrawerOpen = true;
+    render();
+    document.querySelector('#exp-filter-drawer .filter-drawer-close')?.focus();
+  }
+  else if(a==='stitch-splash-continue'){
+    clearTimeout(stitchSplashTimer);
+    state.view = 'onboarding';
+    state.onboardingStep = 1;
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-onboard-next'){
+    state.onboardingStep = 2;
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-onboard-back'){
+    state.onboardingStep = 1;
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-onboard-pref'){
+    state.onboardingPref = id || 'women';
+    state.audience = id === 'men' ? 'men' : 'women';
+    persist();
+    render();
+  }
+  else if(a==='stitch-pick-hood'){
+    const hood = id || 'Indiranagar';
+    state.location = hood + ', Bengaluru';
+    state.locationCity = 'Bengaluru';
+    state.userCoords = AREA_COORDS[hood.toLowerCase()] || AREA_COORDS.bengaluru;
+    persist();
+    void loadCatalogFeeds();
+    render();
+  }
+  else if(a==='stitch-onboard-skip'){
+    try { localStorage.setItem('glamgo-stitch-intro-seen', '1'); } catch {}
+    state.mobileTab = 'home';
+    state.view = 'landing';
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-onboard-finish'){
+    try { localStorage.setItem('glamgo-stitch-intro-seen', '1'); } catch {}
+    if (!state.signedIn) {
+      state.authMode = 'otp';
+      state.view = 'auth';
+    } else {
+      state.mobileTab = 'home';
+      state.view = 'landing';
+    }
+    render();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  else if(a==='stitch-replay-intro'){
+    try { localStorage.removeItem('glamgo-stitch-intro-seen'); } catch {}
+    state.view = 'splash';
+    state.onboardingStep = 1;
+    render();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    clearTimeout(stitchSplashTimer);
+    stitchSplashTimer = setTimeout(() => {
+      if (state.view === 'splash') {
+        state.view = 'onboarding';
+        state.onboardingStep = 1;
+        render();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    }, 1700);
+  }
+  else if(a==='stitch-pick-city'){
+    const cityMap = {
+      Bengaluru: { label: 'Indiranagar, Bengaluru', coords: AREA_COORDS.indiranagar || AREA_COORDS.bengaluru },
+      Mumbai: { label: 'Bandra West, Mumbai', coords: AREA_COORDS['bandra west'] || AREA_COORDS.mumbai },
+      Delhi: { label: 'Hauz Khas, Delhi', coords: AREA_COORDS['hauz khas'] || AREA_COORDS.delhi },
+    };
+    const picked = cityMap[id] || cityMap.Bengaluru;
+    state.location = picked.label;
+    state.locationCity = id || 'Bengaluru';
+    state.userCoords = picked.coords;
+    persist();
+    void loadCatalogFeeds();
+    render();
+  }
+  else if(a==='home-cat'){ state.homeCategory=id||'All'; persist(); render(); }
+  else if(a==='salon-cat'){ state.salonCategory=id||'All'; persist(); render(); }
+  else if(a==='shop-cat'){ state.shopCategory=id||'All'; persist(); render(); }
   else if(a==='location-set'){
     if(state.modal === 'location' && locationDraft){
       locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); hideLocationAutocomplete();
@@ -4295,17 +4955,23 @@ async function action(el){
   else if(a==='salon-sort'){ state.salonSort=id||'distance-asc'; render(); }
   else if(a==='salon-distance'){ state.salonDistanceFilter=id||'all'; render(); }
   else if(a==='checkout-toggle-credit'){ state.applyWalletCredit=!state.applyWalletCredit; invalidateCheckoutState(false); render(); }
-  else if(a==='search-open'){ state.mobileMenu=false; state.menu=false; state.modal='search'; state.query=''; render(); setTimeout(()=>document.getElementById('global-search')?.focus(),20); }
+  else if(a==='search-open'){ state.mobileMenu=false; state.menu=false; state.modal='search'; state.query=''; state.searchShowAll=false; render(); setTimeout(()=>document.getElementById('global-search')?.focus(),20); }
   else if(a==='search-quick'){
     state.query = id || '';
+    state.searchShowAll = false;
     render();
     const input = document.getElementById('global-search');
     if(input){ input.focus(); const len = input.value.length; input.setSelectionRange(len, len); }
   }
   else if(a==='search-clear'){
     state.query = '';
+    state.searchShowAll = false;
     render();
     document.getElementById('global-search')?.focus();
+  }
+  else if(a==='search-view-all'){
+    state.searchShowAll = true;
+    render();
   }
   else if(a==='search-result'){
     state.modal=null;
@@ -4851,6 +5517,11 @@ async function action(el){
   }
   else if(a==='account' || a==='account-bookings' || a==='orders' || a==='wishlist' || a==='support'){
     state.mobileMenu=false; state.menu=false;
+    if(a==='support' && !state.signedIn){
+      state.modal = 'support';
+      render();
+      return;
+    }
     const tabMap = { account: 'Overview', 'account-bookings': 'My bookings', orders: 'My orders', wishlist: 'Wishlist', support: 'Customer support' };
     const targetTab = tabMap[a];
     if(!requireAuth({ view: 'account', accountTab: targetTab }, 'Sign in to access your account')) return;
@@ -4915,18 +5586,57 @@ async function action(el){
     render();
     toast('Signed out');
   }
-  else if(a==='auth-toggle'){ state.authMode=state.authMode==='signin'?'signup':'signin'; state.authDevHint=''; render(); }
+  else if(a==='auth-toggle'){ state.authMode=state.authMode==='signin'?'signup':'signin'; state.authDevHint=''; state.authError=''; render(); }
   else if(a==='auth-mode-set'){
     state.authMode = id || 'signin';
     state.authDevHint = '';
+    state.authError = '';
     if(state.authMode === 'otp') state.authOtpStage = 'request';
     if(state.authMode === 'email_otp') state.authEmailOtpStage = 'request';
     if(state.authMode === 'reset') state.authResetStage = 'request';
     render();
   }
-  else if(a==='auth-otp-restart'){ state.authOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; render(); }
-  else if(a==='auth-email-otp-restart'){ state.authEmailOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; render(); }
-  else if(a==='auth-reset-restart'){ state.authResetStage='request'; state.authDevHint=''; render(); }
+  else if(a==='auth-otp-restart'){ stopOtpCooldown(); state.authOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; state.authError=''; render(); }
+  else if(a==='auth-email-otp-restart'){ stopOtpCooldown(); state.authEmailOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; state.authError=''; render(); }
+  else if(a==='auth-reset-restart'){ stopOtpCooldown(); state.authResetStage='request'; state.authDevHint=''; state.authError=''; render(); }
+  else if(a==='auth-reset-enter-code'){
+    const typedEmail = document.querySelector('#auth-reset-request-form input[name="email"]')?.value?.trim();
+    if (typedEmail) state.authResetEmail = typedEmail;
+    if (!state.authResetEmail) {
+      state.authError = 'Enter your account email first so we know which account to reset.';
+      render();
+      return;
+    }
+    state.authMode = 'reset';
+    state.authResetStage = 'confirm';
+    state.authError = '';
+    render();
+    setTimeout(() => document.getElementById('auth-reset-code-input')?.focus(), 40);
+  }
+  else if(a==='auth-otp-resend'){
+    if (getOtpCooldownSeconds() > 0 || !state.authOtpPhone) return;
+    startOtpCooldown(30);
+    apiRequestMobileOtp(state.authOtpPhone)
+      .then(res => toast(res?.message || 'New 6-digit OTP sent to your mobile.'))
+      .catch(err => { stopOtpCooldown(); toast(err.message || 'Could not resend OTP'); });
+  }
+  else if(a==='auth-email-otp-resend'){
+    if (getOtpCooldownSeconds() > 0 || !state.authEmailOtpEmail) return;
+    startOtpCooldown(30);
+    apiRequestEmailOtp(state.authEmailOtpEmail)
+      .then(res => toast(res?.message || 'New 6-digit OTP sent to your email.'))
+      .catch(err => { stopOtpCooldown(); toast(err.message || 'Could not resend Email OTP'); });
+  }
+  else if(a==='auth-reset-resend'){
+    if (getOtpCooldownSeconds() > 0 || !state.authResetEmail) return;
+    startOtpCooldown(30);
+    apiRequestPasswordReset(state.authResetEmail)
+      .then(res => {
+        if (res?.dev_code) state.authDevHint = `Dev Reset Code: ${res.dev_code}`;
+        toast(res?.message || 'New 6-digit reset code sent.');
+      })
+      .catch(err => { stopOtpCooldown(); toast(err.message || 'Could not resend reset code'); });
+  }
   else if(a==='autofill-otp'){
     state.authDevOtpPrefill = id;
     const input = document.getElementById('auth-otp-input');
@@ -5652,9 +6362,10 @@ document.addEventListener('submit', async e => {
   const f = e.target, d = new FormData(f);
   if(f.id === 'ai-chat-form'){
     const input = document.getElementById('ai-chat-input');
-    const msg = input ? input.value : '';
-    if(msg){
+    const msg = input ? input.value.trim() : '';
+    if(msg && !state.aiChatBusy){
       input.value = '';
+      state.aiChatDraft = '';
       handleAiUserMessage(msg);
     }
     return;
@@ -5717,23 +6428,39 @@ document.addEventListener('submit', async e => {
   }
   if(f.id === 'auth-otp-request-form'){
     const phone = String(d.get('phone') || '').trim();
+    const submitBtn = f.querySelector('button[type="submit"]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending OTP…'; }
     try {
+      state.authError = '';
       const res = await apiRequestMobileOtp(phone);
+      state.authMode = 'otp';
       state.authOtpPhone = phone;
       state.authOtpStage = 'verify';
       state.authDevHint = '';
       state.authDevOtpPrefill = '';
+      startOtpCooldown(30);
       render();
+      setTimeout(() => document.getElementById('auth-otp-input')?.focus(), 40);
       toast(res?.message || 'Verification code sent to your mobile phone.');
     } catch (err) {
-      toast(err.message || 'Could not request OTP');
+      state.authError = err.message || 'Could not request OTP';
+      render();
+      toast(state.authError);
     }
     return;
   }
   if(f.id === 'auth-otp-verify-form'){
-    const otp = String(d.get('otp') || '').trim();
+    const otp = String(d.get('otp') || '').replace(/\D/g, '').slice(0, 6);
+    if (otp.length !== 6) {
+      state.authError = 'Please enter the exact 6-digit OTP.';
+      render();
+      toast(state.authError);
+      return;
+    }
     try {
+      state.authError = '';
       const res = await apiVerifyMobileOtp(state.authOtpPhone, otp);
+      stopOtpCooldown();
       state.signedIn = true;
       state.user = { id: res.user_id, name: res.name, email: res.email, phone: res.phone || state.authOtpPhone || '', role: res.role };
       state.authMode = 'signin';
@@ -5766,23 +6493,39 @@ document.addEventListener('submit', async e => {
   }
   if(f.id === 'auth-email-otp-request-form'){
     const email = String(d.get('email') || '').trim();
+    const submitBtn = f.querySelector('button[type="submit"]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending OTP…'; }
     try {
+      state.authError = '';
       const res = await apiRequestEmailOtp(email);
+      state.authMode = 'email_otp';
       state.authEmailOtpEmail = email;
       state.authEmailOtpStage = 'verify';
       state.authDevHint = '';
       state.authDevOtpPrefill = '';
+      startOtpCooldown(30);
       render();
+      setTimeout(() => document.getElementById('auth-otp-input')?.focus(), 40);
       toast(res?.message || 'Verification code sent to your email. Please check your inbox.');
     } catch (err) {
-      toast(err.message || 'Could not send Email OTP');
+      state.authError = err.message || 'Could not send Email OTP';
+      render();
+      toast(state.authError);
     }
     return;
   }
   if(f.id === 'auth-email-otp-verify-form'){
-    const otp = String(d.get('otp') || '').trim();
+    const otp = String(d.get('otp') || '').replace(/\D/g, '').slice(0, 6);
+    if (otp.length !== 6) {
+      state.authError = 'Please enter the exact 6-digit OTP.';
+      render();
+      toast(state.authError);
+      return;
+    }
     try {
+      state.authError = '';
       const res = await apiVerifyEmailOtp(state.authEmailOtpEmail, otp);
+      stopOtpCooldown();
       state.signedIn = true;
       state.user = { id: res.user_id, name: res.name, email: res.email || state.authEmailOtpEmail, phone: res.phone || '', role: res.role };
       state.authMode = 'signin';
@@ -5815,30 +6558,49 @@ document.addEventListener('submit', async e => {
   }
   if(f.id === 'auth-reset-request-form'){
     const email = String(d.get('email') || '').trim();
+    const submitBtn = f.querySelector('button[type="submit"]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending reset code…'; }
     try {
+      state.authError = '';
       const res = await apiRequestPasswordReset(email);
+      state.authMode = 'reset';
       state.authResetEmail = email;
       state.authResetStage = 'confirm';
       state.authDevHint = res?.dev_code ? `Dev Reset Code: ${res.dev_code}` : '';
+      startOtpCooldown(30);
       render();
-      toast(res?.message || 'Reset code requested.');
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      setTimeout(() => document.getElementById('auth-reset-code-input')?.focus(), 40);
+      toast(res?.message || '6-digit reset code sent. Check your inbox.');
     } catch (err) {
-      toast(err.message || 'Could not request password reset');
+      state.authError = err.message || 'Could not request password reset';
+      render();
+      toast(state.authError);
     }
     return;
   }
   if(f.id === 'auth-reset-confirm-form'){
-    const code = String(d.get('code') || '').trim();
+    const code = String(d.get('code') || '').replace(/\D/g, '').slice(0, 6);
     const newPassword = String(d.get('new_password') || '').trim();
+    if (code.length !== 6) {
+      state.authError = 'Please enter the exact 6-digit reset code.';
+      render();
+      toast(state.authError);
+      return;
+    }
     try {
+      state.authError = '';
       const res = await apiConfirmPasswordReset(state.authResetEmail, code, newPassword);
+      stopOtpCooldown();
       state.authMode = 'signin';
       state.authResetStage = 'request';
       state.authDevHint = '';
       render();
       toast(res?.message || 'Password updated. Please sign in.');
     } catch (err) {
-      toast(err.message || 'Password reset failed');
+      state.authError = err.message || 'Password reset failed';
+      render();
+      toast(state.authError);
     }
     return;
   }
@@ -5850,6 +6612,7 @@ document.addEventListener('submit', async e => {
 
     if(state.authMode === 'signup'){
       try {
+        state.authError = '';
         const res = await apiRegister(name, email, password, phone);
         state.signedIn = true;
         state.user = { id: res.user_id, name: res.name, email: res.email, phone: res.phone || phone || '', role: res.role };
@@ -5859,10 +6622,13 @@ document.addEventListener('submit', async e => {
         if (bookingResume) openBooking(...bookingResume.args);
         toast('Account created successfully');
       } catch (err) {
-        toast(err.message || 'Registration failed');
+        state.authError = err.message || 'Registration failed';
+        render();
+        toast(state.authError);
       }
     } else {
       try {
+        state.authError = '';
         const res = await apiLogin(email, password);
         state.signedIn = true;
         state.user = { id: res.user_id, name: res.name, email: res.email, phone: res.phone || state.user?.phone || '', role: res.role };
@@ -5887,7 +6653,9 @@ document.addEventListener('submit', async e => {
         if (bookingResume) openBooking(...bookingResume.args);
         toast(`Welcome back, ${res.name.split(' ')[0]}`);
       } catch (err) {
-        toast(err.message || 'Login failed');
+        state.authError = err.message || 'Login failed';
+        render();
+        toast(state.authError);
       }
     }
   }
@@ -6442,8 +7210,18 @@ document.addEventListener('input', e => {
     const panel = e.target.closest('.dashboard-panel, .admin-panel');
     panel?.querySelectorAll(e.target.dataset.dashboardSearch).forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
   }
+  if(e.target.id === 'ai-chat-input'){
+    state.aiChatDraft = e.target.value;
+    return;
+  }
+  if(e.target.id === 'auth-otp-input' || e.target.id === 'auth-reset-code-input'){
+    const cleaned = String(e.target.value || '').replace(/\D/g, '').slice(0, 6);
+    if (e.target.value !== cleaned) e.target.value = cleaned;
+    return;
+  }
   if(e.target.id === 'global-search'){
     state.query = e.target.value;
+    state.searchShowAll = false;
     const focus = e.target.selectionStart;
     render();
     const input = document.getElementById('global-search');
@@ -6831,6 +7609,8 @@ async function reconcileMobileStateOnResume() {
   } catch {}
 }
 
+let stitchSplashTimer = null;
+
 // Initial boot and background live sync
 async function init() {
   await initSecureTokenStorage();
@@ -6847,6 +7627,21 @@ async function init() {
     state.partnerRole = roleMap[state.user?.role] || (window.location.hash === '#salon' ? 'Salon Owner' : state.partnerRole);
     state.partnerTab = state.user?.role === 'customer' ? 'Registration' : 'Overview';
     loadPartnerData();
+  } else if (isStitchMobileMode() && state.view === 'landing' && !window.location.hash) {
+    let seenIntro = false;
+    try { seenIntro = localStorage.getItem('glamgo-stitch-intro-seen') === '1'; } catch {}
+    if (!seenIntro) {
+      state.view = 'splash';
+      state.onboardingStep = 1;
+      clearTimeout(stitchSplashTimer);
+      stitchSplashTimer = setTimeout(() => {
+        if (state.view === 'splash') {
+          state.view = 'onboarding';
+          state.onboardingStep = 1;
+          render();
+        }
+      }, 1700);
+    }
   }
   render();
 
@@ -6883,6 +7678,18 @@ async function init() {
   if (typeof window !== 'undefined' && !isNativeApp()) {
     window.addEventListener('offline', () => { state.isOffline = true; if (canSafelyBackgroundRender()) render(); });
     window.addEventListener('online', () => { state.isOffline = false; void loadCatalogFeeds(); if (canSafelyBackgroundRender()) render(); });
+    let lastStitchMobile = isStitchMobileMode();
+    let resizeRaf = null;
+    window.addEventListener('resize', () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        const nextMode = isStitchMobileMode();
+        if (nextMode !== lastStitchMobile) {
+          lastStitchMobile = nextMode;
+          render();
+        }
+      });
+    });
   }
 
   requestLiveLocation({ silent: true });
@@ -6933,6 +7740,21 @@ async function init() {
   } finally {
     void hideNativeSplash();
   }
+}
+
+// Global image fallback handler so broken/failed images never leave empty spaces
+if (typeof document !== 'undefined') {
+  document.addEventListener('error', (event) => {
+    const img = event?.target;
+    if (!img || img.tagName !== 'IMG' || img.dataset.fallbackApplied === '1') return;
+    img.dataset.fallbackApplied = '1';
+    const hint = `${img.className || ''} ${img.alt || ''} ${img.closest('[data-action]')?.dataset?.action || ''}`.toLowerCase();
+    let fallback = './assets/home-editorial.webp';
+    if (hint.includes('logo') || hint.includes('glamgo')) fallback = './assets/glamgo-logo.png';
+    else if (hint.includes('salon') || hint.includes('parlour') || hint.includes('atelier')) fallback = './assets/salon-editorial.webp';
+    else if (hint.includes('product') || hint.includes('shop') || hint.includes('serum') || hint.includes('lipstick') || hint.includes('oil') || hint.includes('cream')) fallback = './assets/shop-editorial.webp';
+    img.src = fallback;
+  }, true);
 }
 
 init();

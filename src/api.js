@@ -816,9 +816,10 @@ export async function apiGetSellerMultiVendorFinancials() {
   return await apiRequest('/partners/seller/financials');
 }
 
-export async function apiConciergeChat({ message, location = '', city = '', audience = 'women', experience = 'home', history = [] }) {
+export async function apiConciergeChat({ message, location = '', city = '', audience = 'women', experience = 'home', history = [], signal = undefined }) {
   return await apiRequest('/concierge/chat', {
     method: 'POST',
     body: JSON.stringify({ message, location, city, audience, experience, history }),
+    ...(signal ? { signal } : {}),
   });
 }

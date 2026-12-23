@@ -23,9 +23,26 @@ export async function syncNativeStatusBar(audience = 'women') {
   if (!isNativeApp()) return;
   try {
     const isMen = audience === 'men';
-    await StatusBar.setStyle({ style: isMen ? Style.Dark : Style.Light });
     if (getNativePlatform() === 'android') {
+      await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
       await StatusBar.setBackgroundColor({ color: isMen ? '#1E2D28' : '#F7F4EF' });
+    }
+    await StatusBar.setStyle({ style: isMen ? Style.Dark : Style.Light });
+  } catch {}
+}
+
+function ensureAndroidSafeTopFallback() {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return;
+  try {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;padding-top:var(--safe-area-inset-top, env(safe-area-inset-top, 0px));pointer-events:none;visibility:hidden;';
+    document.body.appendChild(probe);
+    const measured = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+    probe.remove();
+    // Android 15/16 edge-to-edge can report 0px before/without WebView inset injection; guarantee logo clearance below status bar
+    if (measured < 20) {
+      document.documentElement.style.setProperty('--safe-area-inset-top', '28px');
+      document.documentElement.style.setProperty('--st-safe-top', '28px');
     }
   } catch {}
 }
@@ -61,6 +78,8 @@ export async function initNativeShell({
   nativeInitialized = true;
 
   document.body.classList.add('is-native-app', `is-platform-${getNativePlatform()}`);
+  ensureAndroidSafeTopFallback();
+  setTimeout(ensureAndroidSafeTopFallback, 350);
 
   // Failsafe splash hide in case initial network boot is offline/slow
   setTimeout(() => { void hideNativeSplash(); }, 2800);

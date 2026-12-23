@@ -5644,21 +5644,174 @@ summary:focus-visible {
   align-items: center;
   gap: 10px;
   padding: 0 14px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.search-input input {
+.search-input:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px rgba(30, 28, 26, 0.09);
+}
+
+.search-input input,
+.modal .search-input input {
   border: 0 !important;
   padding: 0 !important;
   flex: 1;
-  min-height: 0;
+  min-width: 0;
+  min-height: 0 !important;
   height: 100%;
   background: transparent !important;
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .search-input input:focus,
-.search-input input:focus-visible {
-  outline: none;
+.search-input input:focus-visible,
+.modal .search-input input:focus,
+.modal .search-input input:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.search-results-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.search-view-all-btn {
+  margin-top: 12px;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--cream);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.search-view-all-btn:hover {
+  border-color: var(--ink);
+}
+
+.search-loading-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.gg-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid var(--border);
+  border-top-color: var(--ink);
+  animation: ggSpin 0.75s linear infinite;
+}
+
+@keyframes ggSpin {
+  to { transform: rotate(360deg); }
+}
+
+.support-channels-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.support-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--ink);
+}
+
+.support-channel-card:hover {
+  border-color: var(--ink);
+}
+
+.support-channel-card span {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.support-channel-card strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.support-channel-card small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.otp-resend-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.otp-resend-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.otp-resend-btn:disabled {
+  color: var(--muted);
+  text-decoration: none;
+  cursor: not-allowed;
+  opacity: 0.85;
+}
+
+.product-photo,
+.salon-photo,
+.card-media,
+.hero-photo,
+.category-art,
+.experience-photo,
+.pro-photo {
+  background: var(--cream);
 }
 
 .search-clear-btn {
