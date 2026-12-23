@@ -1,5 +1,6 @@
-import pytest
 from fastapi.testclient import TestClient
+
+from backend.app.core.config import settings
 
 
 def test_liveness_probe(client: TestClient):
@@ -16,7 +17,7 @@ def test_readiness_probe(client: TestClient):
     data = resp.json()
     assert data["status"] == "ready"
     assert data["database"] == "healthy"
-    assert data["cache"] == "healthy"
+    assert data["cache"] == ("healthy" if settings.REDIS_URL.strip() else "fallback_memory")
 
 
 def test_combined_health_probe(client: TestClient):
@@ -25,7 +26,7 @@ def test_combined_health_probe(client: TestClient):
     data = resp.json()
     assert data["status"] == "online"
     assert data["database"] == "healthy"
-    assert data["cache"] == "healthy"
+    assert data["cache"] == ("healthy" if settings.REDIS_URL.strip() else "fallback_memory")
 
 
 def test_prometheus_metrics_endpoint(client: TestClient):

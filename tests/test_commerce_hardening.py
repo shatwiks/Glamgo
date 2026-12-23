@@ -10,6 +10,7 @@ import pytest
 import razorpay
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from backend.app.main import app
 from backend.app.core.config import settings
@@ -326,8 +327,12 @@ def test_concurrent_checkout_vs_expiry_barrier_exclusivity(client, db):
     res_row = db.query(InventoryReservation).filter(
         InventoryReservation.reservation_token == token_a
     ).first()
-    res_row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    expired_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    db.execute(text("SET LOCAL TIME ZONE 'Asia/Kolkata'"))
+    res_row.expires_at = expired_at
     db.commit()
+    db.refresh(res_row)
+    assert res_row.expires_at == expired_at.replace(tzinfo=None)
 
     barrier = threading.Barrier(2)
     outcomes: dict[str, object] = {}

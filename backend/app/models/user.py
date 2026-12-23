@@ -4,7 +4,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 import enum
-from backend.app.core.database import Base
+from backend.app.core.database import Base, UtcTimestamp
 
 
 class UserRole(str, enum.Enum):
@@ -48,10 +48,10 @@ class User(Base):
     role = Column(Enum(UserRole), default=UserRole.CUSTOMER, nullable=False)
     is_active = Column(Boolean, default=True)
     reset_token_hash = Column(String(128), nullable=True)
-    reset_token_expires_at = Column(DateTime, nullable=True)
+    reset_token_expires_at = Column(UtcTimestamp, nullable=True)
     reset_attempts = Column(Integer, nullable=False, default=0)
     otp_code_hash = Column(String(128), nullable=True)
-    otp_expires_at = Column(DateTime, nullable=True)
+    otp_expires_at = Column(UtcTimestamp, nullable=True)
     otp_attempts = Column(Integer, nullable=False, default=0)
     referral_code = Column(String(32), nullable=True, index=True)
     wallet_credits = Column(Float, nullable=False, default=0.0)

@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 from typing import Generator, List
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import DateTime, create_engine, inspect, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from sqlalchemy.types import TypeDecorator
 from backend.app.core.config import settings
 
 _is_sqlite = settings.DATABASE_URL.lower().startswith("sqlite")
@@ -21,6 +23,18 @@ engine = create_engine(settings.DATABASE_URL, **_engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
+
+
+class UtcTimestamp(TypeDecorator):
+    """Bind UTC values for columns stored without timezone information."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+        if value is not None and value.utcoffset() is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
 
 def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:

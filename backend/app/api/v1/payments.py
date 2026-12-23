@@ -52,7 +52,7 @@ def _raise_gateway_error(exc: Exception, operation: str) -> None:
     lower = msg.lower()
     if "authentication" in lower or "unauthorized" in lower or "invalid api key" in lower:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Payment gateway authentication failed. Verify Razorpay credentials on the server."
         )
     if isinstance(exc, razorpay.errors.BadRequestError):
@@ -61,8 +61,8 @@ def _raise_gateway_error(exc: Exception, operation: str) -> None:
             detail=f"Payment gateway rejected {operation}: {msg}"
         )
     raise HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Payment gateway error occurred while processing the request. Please try again."
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Payment gateway is temporarily unavailable. Please try again."
     )
 
 

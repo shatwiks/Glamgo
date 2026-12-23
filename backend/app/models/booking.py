@@ -1,10 +1,10 @@
 import json
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Float, DateTime, ForeignKey, Text, Enum
+    Column, Integer, String, Float, ForeignKey, Text, Enum
 )
 from sqlalchemy.orm import relationship
-from backend.app.core.database import Base
+from backend.app.core.database import Base, UtcTimestamp
 from backend.app.models.user import BookingStatus
 
 
@@ -29,7 +29,7 @@ class Booking(Base):
     idempotency_key = Column(String(100), index=True, nullable=True)
     arrival_otp = Column(String(6), nullable=True)
     addons_json = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UtcTimestamp, default=lambda: datetime.now(timezone.utc))
 
     customer = relationship("User", back_populates="bookings")
     service = relationship("Service", back_populates="bookings")

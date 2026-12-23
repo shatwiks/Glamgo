@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Enum
+    Column, Integer, String, Float, Boolean, ForeignKey, Text, Enum
 )
 from sqlalchemy.orm import relationship
-from backend.app.core.database import Base
+from backend.app.core.database import Base, UtcTimestamp
 from backend.app.models.user import OrderStatus
 
 
@@ -34,12 +34,12 @@ class Order(Base):
     reservation_token = Column(String(64), index=True, nullable=True)
     idempotency_key = Column(String(100), index=True, nullable=True)
     request_fingerprint = Column(String(128), nullable=True)
-    payment_expires_at = Column(DateTime, index=True, nullable=True)
+    payment_expires_at = Column(UtcTimestamp, index=True, nullable=True)
     address_label = Column(String(100), default="Home")
     address_text = Column(Text, nullable=False)
     coupon_code = Column(String(50), nullable=True)
     wallet_credit_applied = Column(Float, default=0.0, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UtcTimestamp, default=lambda: datetime.now(timezone.utc))
 
     customer = relationship("User", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")

@@ -4,6 +4,7 @@ import secrets
 from typing import List
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
@@ -52,6 +53,15 @@ BOOKING_ADDONS_CATALOG = {
 }
 
 
+def _lock_booking_slot(db: Session, date: str, time: str) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        # Lock the slot even when there is no booking row yet. Dispatch may select any specialist.
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:slot, 0))"),
+            {"slot": "glamgo:booking-slot:" + json.dumps([date, time])},
+        )
+
+
 @router.post("/", response_model=BookingResponse)
 def create_booking(
     b_in: BookingCreate,
@@ -59,6 +69,7 @@ def create_booking(
     db: Session = Depends(get_db)
 ):
     expire_unpaid_bookings(db)
+    _lock_booking_slot(db, b_in.date, b_in.time)
     idem_key = b_in.idempotency_key.strip() if b_in.idempotency_key and b_in.idempotency_key.strip() else None
     if idem_key:
         existing_booking = db.query(Booking).filter(
@@ -82,7 +93,6 @@ def create_booking(
         if service.salon_id and service.salon_id != salon.id:
             raise HTTPException(status_code=400, detail="Selected service does not belong to this salon.")
 
-    # Concurrency / double-booking conflict check with row-locking
     pro_name = b_in.professional or "Any available expert"
     pro_profile = None
 
@@ -92,7 +102,7 @@ def create_booking(
             Booking.date == b_in.date,
             Booking.time == b_in.time,
             Booking.status != BookingStatus.CANCELLED
-        ).with_for_update().first()
+        ).first()
         if conflict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -286,7 +296,7 @@ def reschedule_booking(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    booking = db.query(Booking).filter(Booking.id == booking_id).first()
+    booking = db.query(Booking).filter(Booking.id == booking_id).with_for_update().populate_existing().first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found.")
     if booking.customer_id != user.id and user.role != UserRole.ADMIN:
@@ -304,13 +314,14 @@ def reschedule_booking(
 
     pro_name = booking.professional or "Any available expert"
     if pro_name != "Any available expert":
+        _lock_booking_slot(db, new_date, new_time)
         conflict = db.query(Booking).filter(
             Booking.id != booking.id,
             Booking.professional == pro_name,
             Booking.date == new_date,
             Booking.time == new_time,
             Booking.status != BookingStatus.CANCELLED
-        ).with_for_update().first()
+        ).first()
         if conflict:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

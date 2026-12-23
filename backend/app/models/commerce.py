@@ -4,7 +4,7 @@ from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Enum, CheckConstraint, Index, text
 )
 from sqlalchemy.orm import relationship
-from backend.app.core.database import Base
+from backend.app.core.database import Base, UtcTimestamp
 
 
 class ReservationStatus(str, enum.Enum):
@@ -102,7 +102,7 @@ class InventoryReservation(Base):
     quoted_unit_price = Column(Float, nullable=True)
     qty = Column(Integer, default=1, nullable=False)
     status = Column(Enum(ReservationStatus), default=ReservationStatus.PENDING, nullable=False, index=True)
-    expires_at = Column(DateTime, nullable=False, index=True)
+    expires_at = Column(UtcTimestamp, nullable=False, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     listing = relationship("SellerListing", back_populates="reservations")
