@@ -337,6 +337,11 @@ def test_rate_limiter_in_memory_fallback_without_redis(client, monkeypatch):
 def test_dev_codes_suppressed_in_staging_and_production(client, monkeypatch):
     phone = _unique_phone()
     email, _ = _register_unique_customer(client, phone, prefix="envgate")
+    monkeypatch.setenv("ALLOW_DEV_OTP_ECHO", "true")
+    monkeypatch.setattr(settings, "ALLOW_DEV_OTP_ECHO", True)
+    monkeypatch.setattr("backend.app.api.v1.auth.validate_real_email", lambda address: address)
+    monkeypatch.setattr("backend.app.services.sms_service.sms_service.send_otp", lambda phone, otp: True)
+    monkeypatch.setattr("backend.app.services.email_service.EmailService.send_otp", lambda email, otp: True)
 
     for env_name in ("staging", "production"):
         monkeypatch.setattr(settings, "ENVIRONMENT", env_name)
@@ -347,6 +352,12 @@ def test_dev_codes_suppressed_in_staging_and_production(client, monkeypatch):
         otp_resp = client.post("/api/v1/auth/otp/request", json={"phone": phone})
         assert otp_resp.status_code == 200
         assert "dev_otp" not in otp_resp.json()
+        assert "otp" not in otp_resp.json()
+
+        email_otp_resp = client.post("/api/v1/auth/otp/email/request", json={"email": email})
+        assert email_otp_resp.status_code == 200
+        assert "dev_otp" not in email_otp_resp.json()
+        assert "otp" not in email_otp_resp.json()
 
 
 def test_admin_approve_salon_owner_draft_activates_role_and_creates_salon(client, db, admin_auth_headers):

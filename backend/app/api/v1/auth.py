@@ -70,6 +70,8 @@ def _normalize_phone_digits(phone: str) -> str:
 
 
 def _allow_dev_code_echo() -> bool:
+    if settings.ENVIRONMENT.strip().lower() != "development":
+        return False
     if not getattr(settings, "ALLOW_DEV_OTP_ECHO", False):
         return False
     return os.environ.get("ALLOW_DEV_OTP_ECHO", "").strip().lower() == "true"
@@ -335,13 +337,13 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
     from backend.app.services.sms_service import sms_service
     sms_service.send_otp(user.phone or payload.phone, otp)
 
-    allow_echo = _allow_dev_code_echo()
-    return {
-        "message": f"Verification code sent to {payload.phone}." if not allow_echo else f"Verification code sent. Code: {otp}",
-        "dev_otp": otp if allow_echo else None,
-        "otp": otp if allow_echo else None,
-        "phone": payload.phone.strip()
+    result = {
+        "message": f"Verification code sent to {payload.phone}.",
+        "phone": payload.phone.strip(),
     }
+    if _allow_dev_code_echo():
+        result.update(message=f"Verification code sent. Code: {otp}", dev_otp=otp, otp=otp)
+    return result
 
 
 @router.post("/otp/verify", response_model=Token, dependencies=[Depends(auth_limiter)])
