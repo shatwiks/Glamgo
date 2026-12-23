@@ -1,4 +1,6 @@
 import { publicLanding } from './public-landing.js';
+import { completeMobileIntro, hasCompletedMobileIntro, lastMobileIntroStep, renderMobileIntro } from './mobile/intro.js';
+import './mobile/shell.css';
 import {
   isAppBannerDismissed,
   dismissAppBanner,
@@ -1352,6 +1354,7 @@ const syncSubnavActive = () => {
   });
 };
 let pendingAuthResume = null;
+let nativeIntroStep = 0;
 const PROTECTED_VIEWS = new Set(['checkout', 'account', 'order-success', 'booking-success', 'tracking', 'partner', 'admin']);
 const PUBLIC_EXPERIENCE_ROUTES = {
   '#shop': 'shop',
@@ -1424,9 +1427,24 @@ const syncOverallCatalogLoading = () => {
   state.catalogLoading = Boolean(f.services || f.professionals || f.salons || f.products);
 };
 let catalogRequestGeneration = 0;
+const savedCatalogFeeds = new Set();
+
 async function loadCatalogFeeds() {
   const generation = ++catalogRequestGeneration;
-  services = []; professionals = []; salons = []; products = [];
+  const userCity = currentLocationCity();
+  const snapshot = isNativeApp()
+    ? await import('./data/native-catalog.json').then(module => module.default).catch(() => null)
+    : null;
+  if (generation !== catalogRequestGeneration) return;
+
+  services = snapshot?.services.filter(service => isServiceAvailableInCity(service, userCity)) || [];
+  professionals = snapshot?.professionals.filter(professional => normalizeCity(professional.city) === userCity) || [];
+  salons = snapshot?.salons.filter(salon => normalizeCity(salon.city) === userCity) || [];
+  products = snapshot?.products || [];
+  savedCatalogFeeds.clear();
+  for (const [key, items] of Object.entries({ services, professionals, salons, products })) {
+    if (items.length) savedCatalogFeeds.add(key);
+  }
   state.catalogErrors = { services: false, professionals: false, salons: false, products: false };
   state.catalogFeedsLoading = {
     services: true,
@@ -1446,10 +1464,10 @@ async function loadCatalogFeeds() {
       if (generation !== catalogRequestGeneration) return;
       if (!Array.isArray(data)) throw new Error('Invalid catalogue response');
       applyValue(data);
+      savedCatalogFeeds.delete(key);
       state.catalogErrors[key] = false;
     }).catch(() => {
       if (generation !== catalogRequestGeneration) return;
-      applyValue([]);
       state.catalogErrors[key] = true;
     }).finally(() => {
       if (generation !== catalogRequestGeneration) return;
@@ -1457,7 +1475,7 @@ async function loadCatalogFeeds() {
       refreshUI();
     });
 
-  const userCity = currentLocationCity();
+  if (savedCatalogFeeds.size) refreshUI();
   const coords = Array.isArray(state.userCoords) ? state.userCoords : null;
   const withDemo = async (remoteFetcher, demoPath) => {
     const live = await remoteFetcher();
@@ -1735,6 +1753,16 @@ function header(){
         '</div>' +
       '</div>'
     : '';
+  if (isNativeApp()) {
+    if (['service-detail', 'salon-detail', 'product-detail'].includes(state.view)) return '';
+
+    const exploring = state.view === 'landing';
+    return '<div class="site-shell native-marketplace-shell"><header class="native-topbar">' +
+      '<button type="button" class="native-brand" data-action="landing" aria-label="GlamGo Explore"><img src="./assets/glamgo-logo.png" alt=""></button>' +
+      '<button type="button" class="native-location" data-action="location" aria-label="Change location: '+esc(state.location)+'">'+icon('pin',16)+'<span>'+esc(state.location)+'</span>'+icon('chevron',12)+'</button>' +
+      (exploring ? audienceSwitcher() : '<button type="button" id="mobile-menu-trigger" class="native-menu" data-action="mobile-toggle" aria-label="'+(state.mobileMenu?'Close menu':'Open menu')+'" aria-expanded="'+state.mobileMenu+'" aria-controls="mobile-menu-drawer">'+icon(state.mobileMenu?'close':'menu',22)+'</button>') +
+      '</header>'+(exploring ? mobileExpBarHtml : '')+mobileDrawerHtml+'</div>';
+  }
   return '<div class="site-shell"><header class="header">' +
     '<a class="wordmark" href="/" data-action="public-home" aria-label="GLAMGO Home"><img src="./assets/glamgo-logo.png" alt="GLAMGO" class="brand-logo-img"></a>' +
     expSwitcherHtml +
@@ -1759,6 +1787,15 @@ function header(){
 
 function footer(){
   return '<footer class="footer"><div class="footer-grid"><div><a class="wordmark" href="/" data-action="public-home"><img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img"></a><p>Beauty made personal, wherever you are.</p></div><div><h4>Explore</h4>'+experiences.map(x=>'<button type="button" data-action="experience" data-id="'+x.id+'">'+x.eyebrow.split('/ ')[1]+'</button>').join('')+'</div><div><h4>Your account</h4><button type="button" data-action="account">My profile</button><button type="button" data-action="account-bookings">My bookings</button><button type="button" data-action="orders">My orders</button><button type="button" data-action="wishlist">Wishlist</button></div><div><h4>GlamGo</h4><button type="button" data-action="partners">Partner with us</button>'+(state.user?.role==='admin'?'<button type="button" data-action="admin">Command Centre</button>':'')+'<button type="button" data-action="support">Customer support</button><button type="button" data-action="notifications">Notifications</button></div></div><div class="footer-bottom"><span>© '+new Date().getFullYear()+' GlamGo.</span></div></footer>';
+}
+
+function nativeSupportLinks() {
+  if (state.view !== 'landing') return '';
+  return '<nav class="native-support-links" aria-label="GlamGo support">' +
+    '<button type="button" data-action="partners">Partner portal</button>' +
+    '<button type="button" data-action="support">Customer support</button>' +
+    (state.user?.role === 'admin' ? '<button type="button" data-action="admin">Command Centre</button>' : '') +
+    '</nav>';
 }
 
 function mobileNav(){
@@ -3469,7 +3506,14 @@ function modal(){
     inner='<div class="modal-head"><p class="eyebrow">PARTNER MODERATION</p><h2>Reject application.</h2><p>Please provide a formal rejection reason for '+esc(draft?.applicant_name || 'the applicant')+'.</p></div><form id="admin-reject-form"><label>Rejection reason<textarea name="reason" required placeholder="e.g. Incomplete training credentials or invalid salon trade license" style="min-height:90px"></textarea></label><button class="btn btn-danger full" type="submit">Confirm rejection '+icon('arrow',17)+'</button></form>';
   }
   if(state.modal==='partner-suborder-ship') inner='<div class="modal-head"><p class="eyebrow">SHIP ORDER</p><h2>Enter tracking details.</h2><p>For suborder '+esc(state.shipSuborderId || '')+'.</p></div><form id="partner-ship-form"><label>Courier name<input name="carrier" required maxlength="100" placeholder="Courier or delivery partner" autocomplete="off"></label><label>Tracking number<input name="tracking" required maxlength="100" placeholder="Tracking or AWB number" autocomplete="off"></label><label>Tracking link (optional)<input name="tracking_url" type="url" placeholder="https://"></label><button class="btn btn-primary full" type="submit">Confirm dispatch '+icon('arrow',17)+'</button></form>';
-  else if(state.modal==='location') inner='<div class="modal-head"><p class="eyebrow">YOUR LOCATION</p><h2>Where should we find you?</h2><p>View city-available services, specialists, and distance-sorted salons.</p></div><div class="gg-location-map-bar"><span>Tap anywhere on the map to drop your pin</span><button type="button" class="btn btn-outline btn-sm gg-locate-btn" data-action="map-locate">'+icon('pin',14)+' Use my location</button></div><div id="location-picker-map" class="gg-map-modal" role="region" aria-label="Pick your location on the map"></div><form id="location-form"><label>Enter area or city<div class="gg-loc-field"><input id="location-search-input" name="location" required value="'+esc(locationDraft?.label || state.location)+'" placeholder="Search any area, street, or city…" autocomplete="off" autofocus><div id="location-autocomplete-list" class="gg-loc-dropdown" role="listbox" aria-label="Location suggestions" hidden></div></div></label><button class="btn btn-primary full" type="submit">Save location '+icon('arrow',17)+'</button></form><div class="location-suggestions"><span>POPULAR LOCATIONS</span>'+['Indiranagar, Bengaluru','Koramangala, Bengaluru','Whitefield, Bengaluru','Bandra West, Mumbai','Juhu, Mumbai','Hauz Khas, South Delhi'].map(l=>'<button data-action="location-set" data-id="'+l+'">'+icon('pin',16)+l+'</button>').join('')+'</div>';
+  else if(state.modal==='location') {
+    const native = isNativeApp();
+    const head = '<div class="modal-head"><p class="eyebrow">YOUR LOCATION</p><h2>Where should we find you?</h2><p>View city-available services, specialists, and distance-sorted salons.</p></div>';
+    const map = '<div class="gg-location-map-bar"><span>Tap anywhere on the map to drop your pin</span><button type="button" class="btn btn-outline btn-sm gg-locate-btn" data-action="map-locate">'+icon('pin',14)+' Use my location</button></div><div id="location-picker-map" class="gg-map-modal" role="region" aria-label="Pick your location on the map"></div>';
+    const form = '<form id="location-form"><label>Enter area or city<div class="gg-loc-field"><input id="location-search-input" name="location" required value="'+esc(locationDraft?.label || state.location)+'" placeholder="Search any area, street, or city…" autocomplete="off"'+(native ? '' : ' autofocus')+'><div id="location-autocomplete-list" class="gg-loc-dropdown" role="listbox" aria-label="Location suggestions" hidden></div></div></label><button class="btn btn-primary full" type="submit">Save location '+icon('arrow',17)+'</button></form>';
+    const suggestions = '<div class="location-suggestions"><span>POPULAR LOCATIONS</span>'+['Indiranagar, Bengaluru','Koramangala, Bengaluru','Whitefield, Bengaluru','Bandra West, Mumbai','Juhu, Mumbai','Hauz Khas, South Delhi'].map(label => '<button type="button" data-action="location-set" data-id="'+label+'">'+icon('pin',16)+label+'</button>').join('')+'</div>';
+    inner = head + (native ? form + suggestions + map : map + form + suggestions);
+  }
   else if(state.modal==='date') inner='<div class="modal-head"><p class="eyebrow">PLAN YOUR VISIT</p><h2>Choose a date.</h2><p>Browse salons for the day that suits you.</p></div><div class="date-grid modal-dates">'+dateOptions().map(d=>'<button class="'+(state.salonDate===d.value?'selected':'')+'" data-action="date-set" data-id="'+d.value+'"><span>'+d.day+'</span><strong>'+d.date+'</strong><small>'+d.month+'</small></button>').join('')+'</div>';
   else if(state.modal==='search'){
     const q = state.query.toLowerCase().trim();
@@ -3551,7 +3595,9 @@ function modal(){
     ];
     inner='<div class="modal-head"><p class="eyebrow">VERIFIED REVIEW</p><h2>Share your experience.</h2><p>Help other customers choose the best beauty experiences.</p></div><form id="review-form"><label>Select Experience or Product<select name="item_select" required>'+(options.length ? options.map((opt, i) => `<option value="${opt.id}:::${opt.type}">${esc(opt.name)} (${opt.type})</option>`).join('') : '<option value="s1:::service">Signature Glow Facial (service)</option><option value="b1:::product">The Daily Renewal Serum (product)</option>')+'</select></label><label>Rating (1-5 stars)<select name="rating"><option value="5">★★★★★ (5/5 Excellent)</option><option value="4">★★★★☆ (4/5 Great)</option><option value="3">★★★☆☆ (3/5 Average)</option><option value="2">★★☆☆☆ (2/5 Poor)</option><option value="1">★☆☆☆☆ (1/5 Needs improvement)</option></select></label><label>Your review<textarea name="comment" required placeholder="Tell us about the texture, specialist punctuality, or results..."></textarea></label><button class="btn btn-primary full" type="submit">Submit review '+icon('arrow',17)+'</button></form>';
   }
-  return '<div class="modal-backdrop"><div class="modal '+(state.modal==='booking'?'booking-modal':state.modal==='quick-view'?'quick-view-modal':'')+'" role="dialog" aria-modal="true" aria-label="GlamGo dialog"><button class="modal-close" data-action="modal-close" aria-label="Close">'+icon('close',21)+'</button>'+inner+'</div></div>';
+  const locationSheet = state.modal === 'location' && isNativeApp();
+  const modalClass = locationSheet ? 'native-location-sheet' : state.modal === 'booking' ? 'booking-modal' : state.modal === 'quick-view' ? 'quick-view-modal' : '';
+  return '<div class="modal-backdrop'+(locationSheet?' native-location-backdrop':'')+'"><div class="modal '+modalClass+'" role="dialog" aria-modal="true" aria-label="'+(locationSheet?'Choose location':'GlamGo dialog')+'"><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">'+icon('close',21)+'</button>'+inner+'</div></div>';
 }
 
 function bookingModal(){
@@ -3914,13 +3960,27 @@ const offlineBannerHtml = () => state.isOffline
   ? '<div class="offline-status-banner" role="status"><span>You appear offline. Check your connection to load live prices and bookings.</span><button type="button" class="offline-retry-btn" data-action="retry-connection">Retry</button></div>'
   : '';
 
+function savedCatalogNotice() {
+  if (!savedCatalogFeeds.size || state.isOffline) return '';
+  const refreshing = [...savedCatalogFeeds].some(key => state.catalogFeedsLoading[key]);
+  return '<div class="native-catalog-notice" role="status"><span>' +
+    (refreshing ? 'Loading live availability…' : 'Showing saved catalog. Refresh for live availability.') +
+    '</span>' + (refreshing ? '' : '<button type="button" data-action="retry-catalog">Refresh</button>') + '</div>';
+}
+
 function render(){
   const customerTheme = ['landing','service-detail','salon-detail','product-detail','account','cart','checkout','order-success','tracking','booking-success'].includes(state.view);
   const menThemeActive = customerTheme && isMenExperience();
   document.body.classList.toggle('theme-men', menThemeActive);
+  document.body.classList.toggle('native-explore', isNativeApp() && state.view === 'landing');
   void syncNativeStatusBar(menThemeActive ? 'men' : 'women');
   if (state.modal !== 'location' && locationDraft) { locationDraft = null; locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); }
   destroyActiveMaps();
+  if (state.view === 'native-intro') {
+    app.innerHTML = offlineBannerHtml() + renderMobileIntro(nativeIntroStep, icon);
+    document.body.classList.remove('modal-open');
+    return;
+  }
   if(state.view === 'public'){
     app.innerHTML = offlineBannerHtml() + renderAppDownloadBanner(state.appBannerDismissed) +
       publicLanding({ signedIn: state.signedIn, experience: state.experience, menu: state.publicMenu, icon }) +
@@ -3961,7 +4021,7 @@ function render(){
     errorMsg: state.appShareError,
     esc
   });
-  app.innerHTML = offlineBannerHtml() + appBannerHtml + (isDemoCatalogue ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>' : hasLocalDemo ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>' : '') + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
+  app.innerHTML = offlineBannerHtml() + savedCatalogNotice() + appBannerHtml + (isDemoCatalogue ? '<div class="demo-catalogue-notice" role="status">Local demo catalogue · Sample listings and prices · Bookings and checkout are disabled</div>' : hasLocalDemo ? '<div class="demo-catalogue-notice" role="status">Local preview · DEMO listings and prices are samples and cannot be booked or purchased</div>' : '') + header() + page + (isNativeApp() ? nativeSupportLinks() : footer()) + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
   document.body.classList.toggle('modal-open', Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal));
   if(state.modal === 'location'){
     void mountLocationPickerMap();
@@ -3970,6 +4030,10 @@ function render(){
 
 function openBooking(type, itemId, serviceId = null, pro = null){
   if (isPreviewId(itemId) || isPreviewId(serviceId)) { toast('Demo listings are for preview only and cannot be booked.'); return; }
+  if (savedCatalogFeeds.has(type === 'salon' ? 'salons' : 'services')) {
+    toast('Refresh the catalog to check live booking availability.');
+    return;
+  }
   if(!requireAuth({ type: 'booking', args: [type, itemId, serviceId, pro] }, 'Sign in to book an appointment')) return;
   const selectedService = serviceId || (type === 'home' ? itemId : null);
   state.pendingBooking = null;
@@ -3992,8 +4056,36 @@ function openBooking(type, itemId, serviceId = null, pro = null){
 
 let scrollLockUntil = 0;
 const addedCartTimers = {};
+
+function openLocationPicker() {
+  state.mobileMenu = false;
+  state.menu = false;
+  locationDraft = { label: state.location, city: state.locationCity || '', coords: state.userCoords, pending: false };
+  state.modal = 'location';
+  render();
+}
+
 async function action(el){
   const a = el.dataset.action, id = el.dataset.id;
+  if (state.view === 'native-intro') {
+    if (a === 'native-intro-next' || a === 'native-intro-back') {
+      const change = a === 'native-intro-next' ? 1 : -1;
+      nativeIntroStep = Math.max(0, Math.min(lastMobileIntroStep, nativeIntroStep + change));
+      render();
+      document.getElementById('native-intro-title')?.focus();
+    } else if (a === 'native-intro-finish' || a === 'native-intro-location') {
+      completeMobileIntro();
+      if (a === 'native-intro-location') {
+        state.view = 'landing';
+        state.activeNav = 'landing';
+        openLocationPicker();
+      } else {
+        navigate('landing');
+        void requestLiveLocation({ silent: true });
+      }
+    }
+    return;
+  }
   if (el.closest('.ai-chat-drawer') && !['toggle-ai-chat', 'ai-prompt', 'ai-chat-reset'].includes(a)) {
     state.aiChatOpen = false;
   }
@@ -4223,7 +4315,7 @@ async function action(el){
     render();
     toast((variant ? variant + ' added' : 'Added') + ' to your beauty bag');
   }
-  else if(a==='location'){ state.mobileMenu=false; state.menu=false; locationDraft={ label: state.location, city: state.locationCity || '', coords: state.userCoords, pending: false }; state.modal='location'; render(); }
+  else if(a==='location'){ openLocationPicker(); }
   else if(a==='location-set'){
     if(state.modal === 'location' && locationDraft){
       locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); hideLocationAutocomplete();
@@ -4266,7 +4358,6 @@ async function action(el){
     hideLocationAutocomplete();
   }
   else if(a==='map-locate'){
-    if(!navigator.geolocation){ toast('Geolocation is not supported in this browser.'); return; }
     const draft = locationDraft;
     const request = ++locationLookupSeq;
     if (!draft) return;
@@ -4274,22 +4365,18 @@ async function action(el){
     const save = document.querySelector('#location-form button[type="submit"]');
     if (save) save.disabled = true;
     toast('Finding your location...');
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        if (draft !== locationDraft || request !== locationLookupSeq || state.modal !== 'location') return;
-        const { latitude: lat, longitude: lng } = pos.coords;
-        activeLocationMap?.setView([lat, lng], 14);
-        activeLocationMarker?.setLatLng([lat, lng]);
-        void selectLocationCoords(lat, lng);
-      },
-      err => {
-        if (draft !== locationDraft || request !== locationLookupSeq || state.modal !== 'location') return;
-        draft.pending = false;
-        if (save) save.disabled = false;
-        toast(err?.code === 1 ? 'Location blocked in browser settings — tap the map or type your area.' : 'Unable to fetch GPS right now — tap the map or type your area.');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
-    );
+    const location = await detectDeviceCoordinates({ maximumAge: 60000 });
+    if (draft !== locationDraft || request !== locationLookupSeq || state.modal !== 'location') return;
+    if (location.status !== 'granted') {
+      draft.pending = false;
+      if (save) save.disabled = false;
+      toast(location.message);
+      return;
+    }
+    const [lat, lng] = location.coords;
+    activeLocationMap?.setView([lat, lng], 14);
+    activeLocationMarker?.setLatLng([lat, lng]);
+    void selectLocationCoords(lat, lng);
   }
   else if(a==='live-location'){ requestLiveLocation({ silent: false }); }
   else if(a==='salon-sort'){ state.salonSort=id||'distance-asc'; render(); }
@@ -6741,6 +6828,11 @@ function applyDeepLinkRoute(route) {
 }
 
 function handleNativeBackButton() {
+  if (state.view === 'native-intro' && nativeIntroStep > 0) {
+    nativeIntroStep -= 1;
+    render();
+    return { action: 'go_view', view: 'native-intro' };
+  }
   const step = resolveBackNavigationStep({
     aiChatOpen: state.aiChatOpen,
     publicMenu: state.publicMenu,
@@ -6834,11 +6926,17 @@ async function reconcileMobileStateOnResume() {
 // Initial boot and background live sync
 async function init() {
   await initSecureTokenStorage();
-  if (isNativeApp() && !tokenStorage.get() && !tokenStorage.getRefresh()) {
-    state.signedIn = false;
+  const native = isNativeApp();
+  if (native) {
+    document.body.classList.add('is-native-app');
+    if (!tokenStorage.get() && !tokenStorage.getRefresh()) state.signedIn = false;
   }
 
-  applyRouteFromLocation();
+  const hasEntryRoute = applyRouteFromLocation();
+  const returningSession = Boolean(tokenStorage.get() || tokenStorage.getRefresh());
+  if (native && !hasEntryRoute && !window.location.hash && !returningSession && !hasCompletedMobileIntro()) {
+    state.view = 'native-intro';
+  }
   if(window.location.hash === '#admin' && state.user?.role === 'admin' && state.signedIn){
     state.view = 'admin';
   } else if((window.location.hash === '#salon' || window.location.hash === '#partner' || window.location.hash === '#partners') && state.signedIn){
@@ -6885,7 +6983,7 @@ async function init() {
     window.addEventListener('online', () => { state.isOffline = false; void loadCatalogFeeds(); if (canSafelyBackgroundRender()) render(); });
   }
 
-  requestLiveLocation({ silent: true });
+  if (state.view !== 'native-intro') void requestLiveLocation({ silent: true });
   try {
     const hydrateSession = async () => {
       if (!tokenStorage.get() && !tokenStorage.getRefresh()) return;
