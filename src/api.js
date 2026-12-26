@@ -363,6 +363,10 @@ export async function apiGetNotifications() {
   return await apiRequest('/users/notifications');
 }
 
+export async function apiMarkAllNotificationsRead() {
+  return await apiRequest('/users/notifications/read-all', { method: 'PATCH' });
+}
+
 export async function apiGetMyRewards() {
   return await apiRequest('/users/rewards');
 }
@@ -904,5 +908,60 @@ export async function apiConciergeChat({ message, location = '', city = '', audi
     method: 'POST',
     body: JSON.stringify({ message, location, city, audience, experience, history }),
     ...(signal ? { signal } : {}),
+  });
+}
+
+let _webErrorReportsSent = 0;
+export async function apiSendTelemetryEvent({ event_type = 'funnel', event_name, screen = '', metadata = null }) {
+  try {
+    if (!event_name) return;
+    await fetch(`${API_BASE_URL}/telemetry/events`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(tokenStorage.getAccess() ? { Authorization: `Bearer ${tokenStorage.getAccess()}` } : {}),
+      },
+      body: JSON.stringify({
+        event_type,
+        event_name: String(event_name).slice(0, 100),
+        platform: 'web',
+        screen: screen ? String(screen).slice(0, 100) : null,
+        metadata,
+      }),
+      keepalive: true,
+    });
+  } catch {
+    // Telemetry must never interrupt user flows.
+  }
+}
+
+if (typeof window !== 'undefined' && !window.__glamgoTelemetryWired) {
+  window.__glamgoTelemetryWired = true;
+  window.addEventListener('error', (ev) => {
+    if (_webErrorReportsSent >= 3) return;
+    _webErrorReportsSent += 1;
+    void apiSendTelemetryEvent({
+      event_type: 'client_error',
+      event_name: 'WindowError',
+      screen: window.location?.pathname || '/',
+      metadata: {
+        message: String(ev?.message || 'Unknown error').slice(0, 500),
+        source: String(ev?.filename || '').slice(0, 200),
+        line: ev?.lineno || 0,
+      },
+    });
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (_webErrorReportsSent >= 3) return;
+    _webErrorReportsSent += 1;
+    const reason = ev?.reason;
+    void apiSendTelemetryEvent({
+      event_type: 'client_error',
+      event_name: 'UnhandledRejection',
+      screen: window.location?.pathname || '/',
+      metadata: {
+        message: String(reason?.message || reason || 'Promise rejected').slice(0, 500),
+      },
+    });
   });
 }

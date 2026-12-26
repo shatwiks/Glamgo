@@ -1,7 +1,8 @@
 import re
-from typing import List, Dict, Any
+from datetime import datetime, timezone
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
@@ -9,6 +10,7 @@ from backend.app.core.database import get_db
 from backend.app.core.rate_limit import RateLimiter
 from backend.app.api.deps import get_current_user
 from backend.app.models.user import User, Address, Notification
+from backend.app.models.telemetry import DevicePushToken
 from backend.app.schemas.user import (
     UserResponse, UserUpdate, AddressCreate, AddressResponse, NotificationResponse
 )
@@ -137,9 +139,100 @@ def delete_address(
     return {"message": "Address deleted successfully"}
 
 
+class PushTokenRegisterRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=255)
+    platform: str = Field(default="android", max_length=32)
+    device_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class PushTokenDeleteRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=255)
+
+
 @router.get("/notifications", response_model=List[NotificationResponse])
 def get_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.query(Notification).filter(Notification.user_id == user.id).order_by(Notification.created_at.desc()).all()
+
+
+@router.patch("/notifications/read-all")
+def mark_all_notifications_read(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    updated = (
+        db.query(Notification)
+        .filter(Notification.user_id == user.id, Notification.is_read == False)
+        .update({Notification.is_read: True}, synchronize_session=False)
+    )
+    db.commit()
+    return {"updated": int(updated or 0)}
+
+
+@router.patch("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    notif = (
+        db.query(Notification)
+        .filter(Notification.id == notification_id, Notification.user_id == user.id)
+        .first()
+    )
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    notif.is_read = True
+    db.commit()
+    return {"id": notif.id, "is_read": True}
+
+
+@router.post("/push-tokens")
+def register_push_token(
+    payload: PushTokenRegisterRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    token_clean = payload.token.strip()
+    if not token_clean:
+        raise HTTPException(status_code=400, detail="Push token cannot be empty.")
+    existing = db.query(DevicePushToken).filter(DevicePushToken.token == token_clean).first()
+    now_utc = datetime.now(timezone.utc)
+    if existing:
+        existing.user_id = user.id
+        existing.platform = (payload.platform or "android").strip()[:32]
+        existing.device_name = payload.device_name.strip()[:120] if payload.device_name else existing.device_name
+        existing.is_active = True
+        existing.updated_at = now_utc
+    else:
+        db.add(
+            DevicePushToken(
+                user_id=user.id,
+                token=token_clean,
+                platform=(payload.platform or "android").strip()[:32],
+                device_name=payload.device_name.strip()[:120] if payload.device_name else None,
+                is_active=True,
+                created_at=now_utc,
+                updated_at=now_utc,
+            )
+        )
+    db.commit()
+    return {"registered": True, "token": token_clean}
+
+
+@router.delete("/push-tokens")
+def unregister_push_token(
+    payload: PushTokenDeleteRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    token_clean = payload.token.strip()
+    row = (
+        db.query(DevicePushToken)
+        .filter(DevicePushToken.user_id == user.id, DevicePushToken.token == token_clean)
+        .first()
+    )
+    if row:
+        row.is_active = False
+        row.updated_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"removed": True}
 
 
 def _demo_gift_cards_enabled() -> bool:

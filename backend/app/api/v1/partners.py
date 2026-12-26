@@ -5,7 +5,7 @@ import json
 import secrets
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import or_
 
@@ -38,6 +38,7 @@ from backend.app.services.commerce_service import (
     CommerceService, ESCROW_MATURITY_DAYS, is_cod_payment_method
 )
 from backend.app.services.cache_service import cache_service
+from backend.app.services.push_service import PushService
 from backend.app.schemas.partner import (
     PartnerProfileUpdate,
     PartnerDraftCreate,
@@ -427,6 +428,7 @@ async def upload_partner_file(
 @router.get("/uploads/{upload_id}")
 def download_partner_upload(
     upload_id: str,
+    if_none_match: Optional[str] = Header(default=None),
     current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
@@ -446,6 +448,18 @@ def download_partner_upload(
                 detail="You do not have permission to access this document.",
             )
 
+    etag = f'"{row.id}-{int(row.size_bytes or 0)}"'
+    cache_control = "public, max-age=31536000, immutable" if row.is_public else "private, max-age=300"
+    if if_none_match:
+        normalized_inm = if_none_match.strip()
+        if normalized_inm.startswith("W/"):
+            normalized_inm = normalized_inm[2:].strip()
+        if normalized_inm == etag:
+            return Response(
+                status_code=status.HTTP_304_NOT_MODIFIED,
+                headers={"ETag": etag, "Cache-Control": cache_control},
+            )
+
     ext = os.path.splitext(row.filename or "")[1].lower()
     disp = "inline" if ext in INLINE_EXTENSIONS else "attachment"
     safe_filename = re.sub(r"[^A-Za-z0-9._-]+", "_", row.filename or "file")
@@ -455,6 +469,8 @@ def download_partner_upload(
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": f'{disp}; filename="{safe_filename}"',
+            "ETag": etag,
+            "Cache-Control": cache_control,
         },
     )
 
@@ -976,6 +992,14 @@ def update_professional_booking_status(
 
     db.commit()
     db.refresh(booking)
+    if new_status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        PushService.notify_user_async(
+            db,
+            booking.customer_id,
+            "Appointment Cancelled" if new_status == BookingStatus.CANCELLED else "Appointment Completed",
+            f"'{booking.title}' on {booking.date} has been updated by your specialist.",
+            {"type": "booking", "id": booking.id},
+        )
     return {
         "id": booking.id,
         "title": booking.title,
@@ -1284,6 +1308,14 @@ def update_salon_booking_status(
 
     db.commit()
     db.refresh(booking)
+    if new_status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        PushService.notify_user_async(
+            db,
+            booking.customer_id,
+            "Salon Visit Cancelled" if new_status == BookingStatus.CANCELLED else "Salon Visit Completed",
+            f"'{booking.title}' at {salon.name if salon else 'the salon'} has been updated.",
+            {"type": "booking", "id": booking.id},
+        )
     return {
         "id": booking.id,
         "title": booking.title,
@@ -1643,6 +1675,13 @@ def update_seller_order_status(
 
     db.commit()
     db.refresh(order)
+    PushService.notify_user_async(
+        db,
+        order.customer_id,
+        "Order Update",
+        f"Order #{order.id} is now {order.status.value.replace('_', ' ').title()}.",
+        {"type": "order", "id": order.id},
+    )
     return {
         "id": order.id,
         "status": order.status.value,

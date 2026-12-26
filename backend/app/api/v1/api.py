@@ -6,7 +6,7 @@ from backend.app.api.deps import require_maintenance_auth
 from backend.app.schemas.catalog import SalonResponse, ServiceResponse, ProfessionalResponse
 from backend.app.api.v1 import (
     auth, users, services, professionals, salons, products,
-    bookings, orders, partners, admin, payments, reviews, concierge
+    bookings, orders, partners, admin, payments, reviews, concierge, telemetry
 )
 
 api_router = APIRouter()
@@ -24,6 +24,7 @@ api_router.include_router(admin.router, prefix="/admin", tags=["Administrator"])
 api_router.include_router(payments.router, prefix="/payments", tags=["Payments (Razorpay)"])
 api_router.include_router(reviews.router, prefix="/reviews", tags=["Reviews & Ratings"])
 api_router.include_router(concierge.router, prefix="/concierge", tags=["AI Concierge"])
+api_router.include_router(telemetry.router, prefix="/telemetry", tags=["Telemetry & Diagnostics"])
 
 # Catalog aliases
 catalog_router = APIRouter()

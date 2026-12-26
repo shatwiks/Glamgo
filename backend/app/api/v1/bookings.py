@@ -14,6 +14,7 @@ from backend.app.models.catalog import Service, Salon, ProfessionalProfile
 from backend.app.models.booking import Booking, BookingStatus
 from backend.app.models.payment import PaymentTransaction
 from backend.app.services.booking_expiry import expire_unpaid_bookings
+from backend.app.services.push_service import PushService
 from backend.app.schemas.booking import (
     BookingCreate,
     BookingOtpVerifyRequest,
@@ -165,6 +166,13 @@ def create_booking(
         db.add(notif)
         db.commit()
         db.refresh(booking)
+        PushService.notify_user_async(
+            db,
+            user.id,
+            "Booking Received",
+            f"{service.name} on {b_in.date} at {b_in.time}. Complete payment to confirm.",
+            {"type": "booking", "id": booking.id},
+        )
     except IntegrityError:
         db.rollback()
         if idem_key:
@@ -272,6 +280,19 @@ def update_booking_status(
 
         db.commit()
         db.refresh(booking)
+        if new_status in (BookingStatus.CONFIRMED, BookingStatus.COMPLETED, BookingStatus.CANCELLED):
+            status_title = {
+                BookingStatus.CONFIRMED: "Booking Confirmed",
+                BookingStatus.COMPLETED: "Appointment Completed",
+                BookingStatus.CANCELLED: "Booking Cancelled",
+            }[new_status]
+            PushService.notify_user_async(
+                db,
+                booking.customer_id,
+                status_title,
+                f"{booking.title} on {booking.date} at {booking.time}.",
+                {"type": "booking", "id": booking.id},
+            )
     except Exception:
         db.rollback()
         raise
@@ -327,6 +348,13 @@ def reschedule_booking(
     ))
     db.commit()
     db.refresh(booking)
+    PushService.notify_user_async(
+        db,
+        booking.customer_id,
+        "Booking Rescheduled",
+        f"{booking.title} moved to {new_date} at {new_time}.",
+        {"type": "booking", "id": booking.id},
+    )
     return booking
 
 
@@ -382,4 +410,11 @@ def verify_arrival_otp(
         text=f"Specialist arrival verified via 4-digit PIN for your {booking.title} appointment (#{booking.id})."
     ))
     db.commit()
+    PushService.notify_user_async(
+        db,
+        booking.customer_id,
+        "Specialist Arrived",
+        f"Arrival PIN verified for {booking.title}.",
+        {"type": "booking", "id": booking.id},
+    )
     return {"verified": True, "booking_id": booking.id, "stage": "arrived"}

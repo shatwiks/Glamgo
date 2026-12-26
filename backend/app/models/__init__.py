@@ -9,6 +9,7 @@ from backend.app.models.order import Order, OrderItem, Coupon
 from backend.app.models.payment import PaymentTransaction
 from backend.app.models.review import Review
 from backend.app.models.admin import AdminAuditLog
+from backend.app.models.telemetry import DevicePushToken, AppTelemetryEvent
 from backend.app.models.commerce import (
     ReservationStatus, SubOrderStatus, ShipmentStatus, ReturnStatus, StockAction, EscrowStatus,
     SellerListing, InventoryReservation, SubOrder, Shipment, ReturnRequest, InventoryAuditLog,
@@ -46,6 +47,8 @@ __all__ = [
     "PaymentTransaction",
     "Review",
     "AdminAuditLog",
+    "DevicePushToken",
+    "AppTelemetryEvent",
     "SellerListing",
     "InventoryReservation",
     "SubOrder",

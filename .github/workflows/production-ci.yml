@@ -2,9 +2,9 @@ name: GlamGo Production CI/CD Pipeline
 
 on:
   push:
-    branches: [ master, main ]
+    branches: [ master, main, release/54ba3db ]
   pull_request:
-    branches: [ master, main ]
+    branches: [ master, main, release/54ba3db ]
 
 permissions:
   contents: read
@@ -60,7 +60,7 @@ jobs:
 
       - name: Run Pytest Regression Suite
         run: |
-          pytest tests/ -v --durations=10
+          pytest backend/tests/ -v --durations=10
 
   frontend-build:
     name: Frontend Quality & Build Gate

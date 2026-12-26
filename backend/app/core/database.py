@@ -76,6 +76,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
     migrations["partner_drafts"] = [("application_data_json", "TEXT")]
 
     blob_type = "BYTEA" if dialect_name == "postgresql" else "BLOB"
+    id_pk_type = "SERIAL PRIMARY KEY" if dialect_name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
     create_table_stmts: List[str] = []
     if "partner_uploads" not in existing_tables:
         create_table_stmts.append(
@@ -89,6 +90,36 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 size_bytes INTEGER NOT NULL,
                 is_public BOOLEAN NOT NULL DEFAULT FALSE,
                 data {blob_type} NOT NULL,
+                created_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "device_push_tokens" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS device_push_tokens (
+                id {id_pk_type},
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                token VARCHAR(255) NOT NULL UNIQUE,
+                platform VARCHAR(32) NOT NULL DEFAULT 'android',
+                device_name VARCHAR(120),
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at {dt_type} NOT NULL,
+                updated_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "app_telemetry_events" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS app_telemetry_events (
+                id {id_pk_type},
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                event_type VARCHAR(32) NOT NULL,
+                event_name VARCHAR(100) NOT NULL,
+                platform VARCHAR(32) NOT NULL DEFAULT 'web',
+                screen VARCHAR(100),
+                metadata_json TEXT,
                 created_at {dt_type} NOT NULL
             )
             """
@@ -134,6 +165,42 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 conn.execute(text(sql))
 
     return added
+
+
+def ensure_performance_indexes(bind_engine=None) -> List[str]:
+    """Idempotently create hot-path composite and lookup indexes on PostgreSQL and SQLite."""
+    target_engine = bind_engine or engine
+    inspector = inspect(target_engine)
+    existing_tables = set(inspector.get_table_names())
+
+    index_specs = [
+        ("salons", "idx_salons_city_audience", "CREATE INDEX IF NOT EXISTS idx_salons_city_audience ON salons (city, audience)"),
+        ("services", "idx_services_active_aud_cat", "CREATE INDEX IF NOT EXISTS idx_services_active_aud_cat ON services (is_active, audience, category)"),
+        ("products", "idx_products_active_aud_cat", "CREATE INDEX IF NOT EXISTS idx_products_active_aud_cat ON products (is_active, audience, category)"),
+        ("bookings", "idx_bookings_customer_created", "CREATE INDEX IF NOT EXISTS idx_bookings_customer_created ON bookings (customer_id, created_at)"),
+        ("bookings", "idx_bookings_pro_slot", "CREATE INDEX IF NOT EXISTS idx_bookings_pro_slot ON bookings (professional, date, time)"),
+        ("orders", "idx_orders_customer_created", "CREATE INDEX IF NOT EXISTS idx_orders_customer_created ON orders (customer_id, created_at)"),
+        ("notifications", "idx_notifications_user_read_created", "CREATE INDEX IF NOT EXISTS idx_notifications_user_read_created ON notifications (user_id, is_read, created_at)"),
+        ("users", "idx_users_phone", "CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone)"),
+        ("device_push_tokens", "idx_push_tokens_user_active", "CREATE INDEX IF NOT EXISTS idx_push_tokens_user_active ON device_push_tokens (user_id, is_active)"),
+        ("app_telemetry_events", "idx_telemetry_type_created", "CREATE INDEX IF NOT EXISTS idx_telemetry_type_created ON app_telemetry_events (event_type, created_at)"),
+    ]
+
+    stmts = [(name, ddl) for table, name, ddl in index_specs if table in existing_tables]
+    if not stmts:
+        return []
+
+    ensured: List[str] = []
+    if isinstance(target_engine, Connection):
+        for name, ddl in stmts:
+            target_engine.execute(text(ddl))
+            ensured.append(name)
+    else:
+        with target_engine.begin() as conn:
+            for name, ddl in stmts:
+                conn.execute(text(ddl))
+                ensured.append(name)
+    return ensured
 
 
 def get_db() -> Generator[Session, None, None]:

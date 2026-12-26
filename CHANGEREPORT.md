@@ -4,6 +4,32 @@
 
 ---
 
+## Prompt Entry — `2026-12-26`: Zero-Cost (₹0) Scaling, Keep-Alive Cron, DB Indexes, Upload ETag Caching, Expo Push & Telemetry
+
+**Objective & Timestamp:** Implement all zero-cost scaling, resilience, push notification, and diagnostics upgrades across the shared FastAPI backend (`Render` + `Neon PostgreSQL`), GitHub Actions, and Web frontend (`Vercel`) in `branch-release-54ba3db` (`2026-12-26T09:58+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.
+
+### Created / Modified Files
+- `.github/workflows/keep-alive.yml` *(new)*: Free GitHub Actions cron (`*/14 * * * *` — 24/7 every 14 minutes) pinging `/health/live` with retry to prevent Render free-tier sleep at ₹0 cost.
+- `.github/workflows/production-ci.yml`: Added `release/54ba3db` to CI branches and fixed pytest directory path to `backend/tests/`.
+- `backend/app/models/telemetry.py` *(new)* & `backend/app/models/__init__.py`: Added `DevicePushToken` (`device_push_tokens`) and `AppTelemetryEvent` (`app_telemetry_events`) models.
+- `backend/app/core/database.py`: Added idempotent DDL for `device_push_tokens` & `app_telemetry_events` and `ensure_performance_indexes()` creating 10 hot-path composite/lookup indexes on PostgreSQL and SQLite.
+- `backend/app/main.py`: Invoked `ensure_performance_indexes(engine)` during FastAPI startup `lifespan`.
+- `backend/app/api/v1/auth.py`: Added strict `otp_request_limiter` (`5 req / 10 min`) on `/otp/request`, `/otp/email/request`, and `/password-reset/request` to protect the free Brevo quota; replaced full-table user scans in mobile OTP request/verify with indexed SQL `LIKE` pre-filtering on last 4 digits.
+- `backend/app/api/v1/partners.py`: Added `ETag`, `Cache-Control` (`public, max-age=31536000, immutable` for public media / `private, max-age=300` for KYC docs), and `304 Not Modified` handling to `GET /api/v1/partners/uploads/{upload_id}`; wired non-blocking Expo Push notifications on partner booking/order status updates.
+- `backend/app/services/push_service.py` *(new)*: Non-blocking free Expo Push Service dispatcher (`exp.host/--/api/v2/push/send`) with automatic deactivation of `DeviceNotRegistered` tokens and pytest guard.
+- `backend/app/api/v1/users.py`: Added `POST/DELETE /users/push-tokens`, `PATCH /users/notifications/read-all`, and `PATCH /users/notifications/{notification_id}/read`.
+- `backend/app/api/v1/bookings.py` & `backend/app/services/commerce_service.py`: Fired `PushService.notify_user_async(...)` on committed booking/order lifecycle events.
+- `backend/app/api/v1/telemetry.py` *(new)* & `backend/app/api/v1/api.py`: Added rate-limited `POST /telemetry/events` (sanitizing sensitive keys) and admin-only `GET /telemetry/summary?days=7`.
+- `src/api.js`, `src/mobile/stitchScreens.js`, `src/app.js`: Added `apiMarkAllNotificationsRead()`, `apiSendTelemetryEvent()`, throttled global `error`/`unhandledrejection` telemetry reporter, `Mark all read` button in desktop & mobile notifications views, and funnel tracking on completed bookings/orders.
+- `backend/tests/test_scaling_and_telemetry.py` *(new)*: Added 5 tests verifying idempotent indexes, upload ETag/`304`, strict OTP `429` rate limiting, push token registration + mark-all-read, and telemetry sanitization + admin RBAC.
+
+### Verification Results
+- **Backend Test Suite:** `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests -q` — **46 passed, 0 failed** (`43.24s`, `PYTEST_EXIT=0`).
+- **Web Production Build:** `npm run build` — **succeeded** (`2.08s`, `dist/assets/index-Bq8y5XWj.js`, `BUILD_EXIT=0`).
+- **Git Policy:** Kept local on `release/54ba3db` (no commit or push performed).
+
+---
+
 ## Prompt Entry — `2026-12-26`: Backend Catalog Hygiene, Admin DELETE Endpoint & Web Cold-Start Wake-Up Resilience
 
 **Objective & Timestamp:** Sync the backend catalog cleanup and cold-start resilience improvements directly into the shared FastAPI backend (`Render` + `Neon PostgreSQL`) and Web frontend (`Vercel`) in `branch-release-54ba3db` (`2026-12-26T09:28+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.

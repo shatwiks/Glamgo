@@ -72,6 +72,8 @@ import {
   apiAddAddress,
   apiDeleteAddress,
   apiGetNotifications,
+  apiMarkAllNotificationsRead,
+  apiSendTelemetryEvent,
   apiGetMyRewards,
   apiRedeemRewardCode,
   apiCreateBooking,
@@ -3659,7 +3661,7 @@ function modal(){
       '<form id="pro-arrival-otp-form"><label>4-Digit Arrival PIN<input name="otp" inputmode="numeric" pattern="\\d{4}" minlength="4" maxlength="4" required placeholder="e.g. 4829" autocomplete="one-time-code" autofocus></label><button class="btn btn-primary full" type="submit">Verify Arrival PIN '+icon('shield',17)+'</button></form>';
   }
   else if(state.modal==='address') inner='<div class="modal-head"><p class="eyebrow">SAVED ADDRESS</p><h2>Add an address.</h2><p>For home services and thoughtful deliveries.</p></div><form id="address-form"><label>Label<input name="label" required placeholder="Home, Work..."></label><label>Full address<textarea name="text" required placeholder="Street, area, city and postal code"></textarea></label><button class="btn btn-primary full" type="submit">Save address '+icon('arrow',17)+'</button></form>';
-  else if(state.modal==='notifications') inner='<div class="modal-head"><p class="eyebrow">YOUR UPDATES</p><h2>Notifications.</h2></div>'+(state.notifications.length?state.notifications.map(n=>'<div class="notification-row">'+icon(n.type==='order'?'bag':'calendar',20)+'<span>'+esc(n.text)+'</span></div>').join(''):empty('bell','All caught up','Your booking and order updates will appear here.'));
+  else if(state.modal==='notifications') inner='<div class="modal-head"><p class="eyebrow">YOUR UPDATES</p><h2>Notifications.</h2>'+(state.notifications.some(n=>!n.is_read)?'<button type="button" class="btn btn-outline btn-sm" data-action="notifications-mark-all" style="margin-top:8px">Mark all read</button>':'')+'</div>'+(state.notifications.length?state.notifications.map(n=>'<div class="notification-row">'+icon(n.type==='order'?'bag':'calendar',20)+'<span>'+esc(n.text)+'</span></div>').join(''):empty('bell','All caught up','Your booking and order updates will appear here.'));
   else if(state.modal==='partner-add') inner='<div class="modal-head"><p class="eyebrow">PARTNER STUDIO</p><h2>Add a new listing.</h2><p>Create a draft for your catalogue.</p></div><form id="listing-form"><label>Name<input name="name" required placeholder="Listing name"></label><label>Price (₹)<input name="price" type="number" min="1" required placeholder="Starting price"></label><label>Description<textarea name="description" required placeholder="What makes it special?"></textarea></label><button class="btn btn-primary full" type="submit">Save draft '+icon('arrow',17)+'</button></form>';
   else if(state.modal==='review-add'){
     const options = [
@@ -5352,6 +5354,7 @@ async function action(el){
             if (!state.orders.some(o => o.id === order.id)) state.orders.unshift(paidOrder);
           }
           state.notifications.unshift({ type: 'order', text: `Your order ${order.id} is confirmed & paid.` });
+          void apiSendTelemetryEvent({ event_name: 'order_completed', screen: 'checkout', metadata: { order_id: order.id, method: 'online' } });
           state.cart = {};
           state.cartVariants = {};
           state.coupon = '';
@@ -5545,6 +5548,11 @@ async function action(el){
     }
   }
   else if(a==='notifications'){ state.mobileMenu=false; state.menu=false; state.modal='notifications'; render(); }
+  else if(a==='notifications-mark-all'){
+    state.notifications = state.notifications.map(n => ({ ...n, is_read: true }));
+    render();
+    try { await apiMarkAllNotificationsRead(); toast('All notifications marked as read'); } catch { toast('Could not update notifications'); }
+  }
   else if(a==='address-add'){ state.modal='address'; render(); }
   else if(a==='address-delete'){
     const addrObj = state.addresses[Number(id)];
@@ -6283,6 +6291,7 @@ async function action(el){
 
       if (!state.bookings.some(item => item.id === booked.id)) state.bookings.unshift(booked);
       state.notifications.unshift({ type: 'booking', text: `Your ${s?.name||'service'} booking is confirmed for ${formatDate(b.date)}.` });
+      void apiSendTelemetryEvent({ event_name: 'booking_completed', screen: 'booking', metadata: { booking_id: booked.id, type: b.type || 'home' } });
       state.modal = null;
       state.pendingBooking = null;
       state.pendingBookingKey = null;

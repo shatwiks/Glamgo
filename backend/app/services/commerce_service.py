@@ -1540,6 +1540,17 @@ class CommerceService:
                     return CommerceService._format_order_dict(existing_order)
             raise
         cache_service.invalidate_catalog()
+        try:
+            from backend.app.services.push_service import PushService
+            PushService.notify_user_async(
+                db,
+                customer_id,
+                "Order Confirmed" if is_cod else "Order Placed",
+                notif_text,
+                {"type": "order", "id": parent_order.id},
+            )
+        except Exception:
+            pass
 
         return {
             "id": parent_order.id,

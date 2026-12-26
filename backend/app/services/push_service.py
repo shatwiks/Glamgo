@@ -1,0 +1,111 @@
+import logging
+import os
+import threading
+from typing import Dict, List, Optional
+import requests
+from sqlalchemy.orm import Session
+
+from backend.app.core.database import SessionLocal
+from backend.app.models.telemetry import DevicePushToken
+
+logger = logging.getLogger("glamgo.push")
+
+
+class PushService:
+    """Zero-cost Expo Push Service dispatcher with non-blocking delivery."""
+
+    EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
+
+    @classmethod
+    def _send_expo_batch(
+        cls,
+        tokens: List[str],
+        title: str,
+        body: str,
+        data: Dict[str, object],
+    ) -> None:
+        messages = [
+            {
+                "to": tok,
+                "title": (title or "GlamGo")[:120],
+                "body": (body or "")[:240],
+                "sound": "default",
+                "data": data,
+            }
+            for tok in tokens
+        ]
+        try:
+            resp = requests.post(
+                cls.EXPO_PUSH_URL,
+                json=messages,
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+                timeout=5,
+            )
+            if not resp.ok:
+                logger.warning("Expo Push HTTP %s: %s", resp.status_code, resp.text[:200])
+                return
+
+            payload = resp.json() if resp.content else {}
+            results = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(results, list):
+                return
+
+            stale_tokens: List[str] = []
+            for tok, item in zip(tokens, results):
+                if isinstance(item, dict) and item.get("status") == "error":
+                    details = item.get("details") or {}
+                    if isinstance(details, dict) and details.get("error") == "DeviceNotRegistered":
+                        stale_tokens.append(tok)
+
+            if stale_tokens:
+                cleanup_db = SessionLocal()
+                try:
+                    cleanup_db.query(DevicePushToken).filter(
+                        DevicePushToken.token.in_(stale_tokens)
+                    ).update({DevicePushToken.is_active: False}, synchronize_session=False)
+                    cleanup_db.commit()
+                    logger.info("Deactivated %d unregistered Expo push tokens.", len(stale_tokens))
+                except Exception as cleanup_err:
+                    cleanup_db.rollback()
+                    logger.warning("Failed to deactivate stale push tokens: %s", cleanup_err)
+                finally:
+                    cleanup_db.close()
+        except Exception as exc:
+            logger.warning("Expo Push delivery skipped due to error: %s", exc)
+
+    @classmethod
+    def notify_user_async(
+        cls,
+        db: Session,
+        user_id: Optional[int],
+        title: str,
+        body: str,
+        data: Optional[Dict[str, object]] = None,
+    ) -> None:
+        """Query active tokens on the caller thread and dispatch push asynchronously."""
+        if not user_id or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        try:
+            rows = (
+                db.query(DevicePushToken.token)
+                .filter(
+                    DevicePushToken.user_id == int(user_id),
+                    DevicePushToken.is_active == True,
+                )
+                .all()
+            )
+            tokens = [
+                str(r[0]).strip()
+                for r in rows
+                if r and r[0] and str(r[0]).startswith(("ExponentPushToken[", "ExpoPushToken["))
+            ]
+            if not tokens:
+                return
+            t = threading.Thread(
+                target=cls._send_expo_batch,
+                args=(tokens, title, body, data or {}),
+                daemon=True,
+            )
+            t.start()
+        except Exception as exc:
+            logger.warning("Push token lookup failed for user_id=%s: %s", user_id, exc)

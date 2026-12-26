@@ -1,0 +1,27 @@
+name: GlamGo Backend Keep-Alive (Zero-Cost)
+
+on:
+  schedule:
+    # Every 14 minutes, 24/7 (365 days/year) to keep Render free tier awake around the clock.
+    - cron: "*/14 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping-render-backend:
+    name: Ping /health/live
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Keep Render backend awake
+        run: |
+          if ! curl -fsS --max-time 50 "https://glamgo-backend-lqn6.onrender.com/health/live"; then
+            echo "First ping did not succeed, retrying once after 5s..."
+            sleep 5
+            curl -fsS --max-time 50 "https://glamgo-backend-lqn6.onrender.com/health/live"
+          fi
+          echo ""
+          echo "Keep-alive ping completed at $(date -u +%Y-%m-%dT%H:%M:%SZ)"

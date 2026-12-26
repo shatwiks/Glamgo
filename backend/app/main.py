@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from backend.app.core.config import settings
-from backend.app.core.database import get_db, engine, ensure_phase13_schema_columns
+from backend.app.core.database import get_db, engine, ensure_phase13_schema_columns, ensure_performance_indexes
 from backend.app.core.redis_client import check_redis_health, get_redis_status
 from backend.app.core.logging_config import (
     configure_structured_logging,
@@ -53,6 +53,9 @@ async def lifespan(app: FastAPI):
         added_cols = ensure_phase13_schema_columns(engine)
         if added_cols:
             logger.info("Applied Phase 13 additive schema columns: %s", ", ".join(added_cols))
+        ensured_idx = ensure_performance_indexes(engine)
+        if ensured_idx:
+            logger.info("Ensured %d performance indexes.", len(ensured_idx))
         from backend.app.core.database import SessionLocal
         from backend.app.services.catalog_hygiene import purge_known_test_catalog_entries
         hygiene_db = SessionLocal()

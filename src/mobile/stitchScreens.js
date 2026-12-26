@@ -702,11 +702,15 @@ export function renderStitchWishlist({ state, services, salons, products, money,
 /* 20 · Notifications Center */
 export function renderStitchNotifications({ state, icon, esc }) {
   const list = state.notifications || [];
+  const hasUnread = list.some(n => !n.is_read);
   return (
     '<div class="st-body">' +
+      (hasUnread
+        ? '<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button type="button" class="btn btn-outline btn-sm" data-action="notifications-mark-all">Mark all read</button></div>'
+        : '') +
       (list.length
         ? '<div class="st-menu-list">' + list.map(n =>
-            '<div class="st-menu-row" style="align-items:flex-start">' +
+            '<div class="st-menu-row" style="align-items:flex-start' + (n.is_read ? '' : ';background:var(--st-cream, #EFEAE1)') + '">' +
               '<div class="st-menu-row-left" style="align-items:flex-start">' +
                 '<span style="width:34px;height:34px;border-radius:999px;background:var(--st-verified-bg);color:var(--st-verified);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0">' + icon('bell', 16) + '</span>' +
                 '<div><strong>' + esc(n.title || (n.type === 'order' ? 'Order Update' : 'Booking Update')) + '</strong><small style="margin-top:2px">' + esc(n.text || n.message) + '</small></div>' +

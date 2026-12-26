@@ -25,6 +25,7 @@ from backend.app.services.email_service import EmailService, validate_real_email
 
 router = APIRouter()
 auth_limiter = RateLimiter(requests=15, window_seconds=60, prefix="auth")
+otp_request_limiter = RateLimiter(requests=5, window_seconds=600, prefix="auth_otp")
 MAX_CODE_ATTEMPTS = 5
 
 
@@ -205,7 +206,7 @@ def get_current_user_profile(user: User = Depends(get_current_user), db: Session
     }
 
 
-@router.post("/password-reset/request", dependencies=[Depends(auth_limiter)])
+@router.post("/password-reset/request", dependencies=[Depends(otp_request_limiter)])
 def request_password_reset(payload: PasswordResetRequest, db: Session = Depends(get_db)):
     generic_msg = "If an account with that email exists, a reset code has been sent."
     user = (
@@ -287,7 +288,7 @@ def confirm_password_reset(payload: PasswordResetConfirm, db: Session = Depends(
     return {"message": "Password has been reset successfully. You can now sign in."}
 
 
-@router.post("/otp/request", dependencies=[Depends(auth_limiter)])
+@router.post("/otp/request", dependencies=[Depends(otp_request_limiter)])
 def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db)):
     norm_phone = _normalize_phone_digits(payload.phone)
     if len(norm_phone) < 7:
@@ -296,7 +297,12 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
             detail="Please enter a valid mobile phone number."
         )
 
-    active_users = db.query(User).filter(User.is_active == True, User.phone.isnot(None)).all()
+    last4 = norm_phone[-4:]
+    active_users = db.query(User).filter(
+        User.is_active == True,
+        User.phone.isnot(None),
+        User.phone.ilike(f"%{last4}%"),
+    ).all()
     matches = [u for u in active_users if _normalize_phone_digits(u.phone or "") == norm_phone]
 
     if len(matches) > 1:
@@ -352,8 +358,13 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
 @router.post("/otp/verify", response_model=Token, dependencies=[Depends(auth_limiter)])
 def verify_mobile_otp(payload: MobileOtpVerify, db: Session = Depends(get_db)):
     norm_phone = _normalize_phone_digits(payload.phone)
+    last4 = norm_phone[-4:] if len(norm_phone) >= 4 else norm_phone
     active_users = (
-        db.query(User).filter(User.is_active == True, User.phone.isnot(None)).all()
+        db.query(User).filter(
+            User.is_active == True,
+            User.phone.isnot(None),
+            User.phone.ilike(f"%{last4}%"),
+        ).all()
         if len(norm_phone) >= 7
         else []
     )
@@ -416,7 +427,7 @@ def verify_mobile_otp(payload: MobileOtpVerify, db: Session = Depends(get_db)):
     )
 
 
-@router.post("/otp/email/request", dependencies=[Depends(auth_limiter)])
+@router.post("/otp/email/request", dependencies=[Depends(otp_request_limiter)])
 def request_email_otp(payload: EmailOtpRequest, db: Session = Depends(get_db)):
     """
     Enforces real-email verification (valid format, disposable domain blocklist, active DNS MX check),
