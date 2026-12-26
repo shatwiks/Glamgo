@@ -1,3 +1,4 @@
+import os
 import hmac
 import asyncio
 import logging
@@ -37,15 +38,14 @@ def _expire_bookings_once():
 
 
 async def _booking_expiry_loop():
+    await asyncio.sleep(20)
     while True:
         await asyncio.to_thread(_expire_bookings_once)
         await asyncio.sleep(max(10, settings.BOOKING_EXPIRY_INTERVAL_SECONDS))
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # --- Startup Lifecycle ---
-    logger.info("Initializing GlamGo Marketplace Application (env=%s)...", settings.ENVIRONMENT)
+def _run_startup_housekeeping():
+    """Run idempotent schema/index checks & test-catalog purge off the critical cold-boot path."""
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
@@ -69,7 +69,7 @@ async def lifespan(app: FastAPI):
         finally:
             hygiene_db.close()
     except Exception as e:
-        logger.error("Database connection failed on startup: %s", e)
+        logger.error("Database startup housekeeping error: %s", e)
 
     redis_ok = check_redis_health()
     if redis_ok:
@@ -77,15 +77,32 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("Redis is currently unreachable; operating in degraded mode.")
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # --- Startup Lifecycle ---
+    # Run housekeeping asynchronously in production so /health/live answers in seconds on Render cold boot.
+    logger.info("Initializing GlamGo Marketplace Application (env=%s)...", settings.ENVIRONMENT)
+    in_pytest = "PYTEST_CURRENT_TEST" in os.environ
+    housekeeping_task = None
+    if in_pytest:
+        _run_startup_housekeeping()
+    else:
+        housekeeping_task = asyncio.create_task(asyncio.to_thread(_run_startup_housekeeping))
+
     expiry_task = asyncio.create_task(_booking_expiry_loop())
     try:
         yield
     finally:
         expiry_task.cancel()
-        try:
-            await expiry_task
-        except asyncio.CancelledError:
-            pass
+        if housekeeping_task and not housekeeping_task.done():
+            housekeeping_task.cancel()
+        for t in (expiry_task, housekeeping_task):
+            if t:
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
 
     # --- Shutdown Lifecycle ---
     logger.info("Shutting down GlamGo Marketplace Application...")

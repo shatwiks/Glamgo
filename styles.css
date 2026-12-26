@@ -7536,6 +7536,31 @@ body.theme-men {
   font-size: 13.5px;
 }
 
+.app-store-btn.is-secondary {
+  background: var(--ivory);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+
+.app-share-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.app-qr-svg svg {
+  display: block;
+  width: 112px;
+  height: 112px;
+  border-radius: 6px;
+}
+
 .app-share-label {
   display: block;
   font-size: 12px;

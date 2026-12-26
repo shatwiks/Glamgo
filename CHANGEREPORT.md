@@ -4,6 +4,21 @@
 
 ---
 
+## Prompt Entry — `2026-12-27`: Fast Non-Blocking Backend Cold Boot & Live Web "Get App" Modal
+
+**Objective & Timestamp:** Dramatically reduce Render cold-boot time by moving idempotent startup schema/index/hygiene queries off the synchronous lifespan path, and wire up the Web "Get App" modal with the live direct Android APK link, real scannable QR code, WhatsApp share, Copy Link, and iPhone Home Screen guide (`2026-12-27T02:41+05:30`). Committed & pushed to `origin/release/54ba3db` on explicit user instruction (`2026-12-27T02:51+05:30`).
+
+### Modified Files
+- `backend/app/main.py`: Moved `_run_startup_housekeeping()` (DB schema/index checks + catalog hygiene + Redis check) to an async background thread in production (`asyncio.to_thread`) while preserving synchronous execution under `PYTEST_CURRENT_TEST`, and delayed initial booking-expiry loop run by 20s so `/health/live` answers immediately on Render cold wake.
+- `src/components/appDownload.js`: Wired default Android direct APK (`https://xjtq9walqwqyxlfn.public.blob.vercel-storage.com/GlamGo-RN.apk?download=1`), branded download page (`https://glamgo-4c1a4.web.app/`), real 25×25 vector QR SVG, WhatsApp Share + Copy App Link buttons, and iPhone / iOS guide action.
+- `src/app.js` & `styles.css`: Added `app-copy-link` clipboard handler, inline iOS Safari Home Screen guide on `app-store-click`, and clean modal button/QR styles.
+
+### Verification Results
+- `npm run build` (`vite build`) — succeeded in **4.09s** (`WEB_BUILD_EXIT=0`).
+- `pytest backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` — **7 passed** (`PYTEST_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2026-12-26`: Persistent Login Fix (Web `/auth/me` Refresh & 30-Day Refresh Token)
 
 **Objective & Timestamp:** Fix the same `/auth/me` token-refresh gap on the Web client and extend `REFRESH_TOKEN_EXPIRE_DAYS` from `7` to `30` days (`2026-12-26T21:47+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.

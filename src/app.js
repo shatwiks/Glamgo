@@ -4794,7 +4794,26 @@ async function action(el){
   }
   else if(a==='app-store-click'){
     e?.preventDefault?.();
-    toast((id || 'GlamGo App') + ' download link ready — scan QR or enter your number below.');
+    if (id === 'iOS') {
+      state.appShareError = '';
+      state.appShareStatus = 'iOS TestFlight is coming soon. On iPhone right now: open glamgo-um5p.vercel.app in Safari → tap Share → Add to Home Screen.';
+      toast('iPhone: Safari → Share → Add to Home Screen');
+      render();
+    } else {
+      toast((id || 'GlamGo App') + ' download link ready — scan QR or tap Download for Android.');
+    }
+  }
+  else if(a==='app-copy-link'){
+    const url = 'https://glamgo-4c1a4.web.app/';
+    state.appShareError = '';
+    state.appShareStatus = 'Download link copied: ' + url;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('App link copied to clipboard');
+    } catch {
+      toast('Share link: ' + url);
+    }
+    render();
   }
   else if(a==='audience-set'){
     if (!['women','men'].includes(id)) return;
