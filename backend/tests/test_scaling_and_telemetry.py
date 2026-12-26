@@ -30,6 +30,44 @@ def _ensure_user(db, email: str, role: UserRole, full_name: str) -> User:
     return user
 
 
+def test_phase13_schema_is_migrated():
+    inspector = inspect(engine)
+    columns_by_table = {
+        table: {column["name"] for column in inspector.get_columns(table)}
+        for table in (
+            "users",
+            "salons",
+            "professional_profiles",
+            "services",
+            "bookings",
+            "orders",
+            "products",
+            "partner_drafts",
+        )
+    }
+
+    assert {
+        "reset_token_hash",
+        "reset_token_expires_at",
+        "reset_attempts",
+        "otp_code_hash",
+        "otp_expires_at",
+        "otp_attempts",
+        "referral_code",
+        "wallet_credits",
+    } <= columns_by_table["users"]
+    assert {"city", "audience", "lat", "lng"} <= columns_by_table["salons"]
+    assert {"audience", "city", "area", "lat", "lng"} <= columns_by_table["professional_profiles"]
+    assert {"audience", "service_cities", "salon_id", "professional_id"} <= columns_by_table["services"]
+    assert {"arrival_otp", "addons_json"} <= columns_by_table["bookings"]
+    assert "wallet_credit_applied" in columns_by_table["orders"]
+    assert "audience" in columns_by_table["products"]
+    assert "application_data_json" in columns_by_table["partner_drafts"]
+    assert {"partner_uploads", "device_push_tokens", "app_telemetry_events"} <= set(
+        inspector.get_table_names()
+    )
+
+
 def test_performance_indexes_idempotent():
     first = ensure_performance_indexes(engine)
     second = ensure_performance_indexes(engine)
