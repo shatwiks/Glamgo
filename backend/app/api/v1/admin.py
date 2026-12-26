@@ -14,7 +14,8 @@ from backend.app.models.user import User, UserRole, Notification
 from backend.app.models.catalog import Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
 from backend.app.models.booking import Booking, BookingStatus
 from backend.app.models.order import Order, OrderStatus, OrderItem
-from backend.app.models.commerce import SellerListing
+from backend.app.models.commerce import SellerListing, SubOrderStatus
+from backend.app.models.payment import PaymentTransaction
 from backend.app.models.admin import AdminAuditLog
 from backend.app.models.telemetry import DevicePushToken
 from backend.app.services.push_service import PushService
@@ -261,6 +262,18 @@ def update_user_role(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+
+    if user.role == UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Other administrator accounts are protected and cannot be modified."
+        )
+
+    if payload.role == UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges can only be provisioned via server governance, not the dashboard."
+        )
 
     try:
         old_role = user.role.value
@@ -702,6 +715,7 @@ def get_admin_bookings(
             "location": b.location,
             "price": b.price,
             "status": b.status.value,
+            "payment_status": b.payment_status,
             "created_at": b.created_at
         }
         for b in bookings
@@ -877,4 +891,224 @@ def broadcast_notification(
         "devices_targeted": push_res["attempted"],
         "push_accepted": push_res["accepted"],
         "push_failed": push_res["failed"],
+    }
+
+
+class AdminCancelReasonRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+@router.get("/catalog")
+def get_admin_catalog(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    services = db.query(Service).order_by(Service.name.asc()).all()
+    salons = db.query(Salon).order_by(Salon.name.asc()).all()
+    products = db.query(Product).order_by(Product.name.asc()).all()
+    pros = db.query(ProfessionalProfile).order_by(ProfessionalProfile.name.asc()).all()
+    return {
+        "services": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "category": s.category,
+                "duration": s.duration,
+                "price": float(s.price or 0.0),
+                "rating": float(s.rating or 0.0),
+                "reviews": int(s.reviews or 0),
+                "audience": s.audience or "unisex",
+                "is_active": bool(s.is_active),
+                "salon_id": s.salon_id,
+                "img": s.img,
+            }
+            for s in services
+        ],
+        "salons": [
+            {
+                "id": sal.id,
+                "name": sal.name,
+                "city": sal.city,
+                "area": sal.area,
+                "price": float(sal.price or 0.0),
+                "rating": float(sal.rating or 0.0),
+                "reviews": int(sal.reviews or 0),
+                "audience": sal.audience or "unisex",
+                "tag": sal.tag,
+                "img": sal.img,
+            }
+            for sal in salons
+        ],
+        "products": [
+            {
+                "id": p.id,
+                "brand": p.brand,
+                "name": p.name,
+                "category": p.category,
+                "price": float(p.price or 0.0),
+                "stock": int(p.stock or 0),
+                "tag": p.tag,
+                "audience": p.audience or "unisex",
+                "is_active": bool(p.is_active),
+                "img": p.img,
+            }
+            for p in products
+        ],
+        "professionals": [
+            {
+                "id": str(pr.id),
+                "name": pr.name,
+                "city": pr.city,
+                "area": pr.area,
+                "specialty": pr.specialty,
+                "experience": pr.experience,
+                "price": float(pr.price or 0.0),
+                "rating": float(pr.rating or 0.0),
+                "audience": pr.audience or "unisex",
+                "is_verified": bool(pr.is_verified),
+                "img": pr.img,
+            }
+            for pr in pros
+        ],
+    }
+
+
+@router.patch("/bookings/{booking_id}/cancel")
+def admin_cancel_booking(
+    booking_id: str,
+    request: Request,
+    payload: Optional[AdminCancelReasonRequest] = None,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    booking = db.query(Booking).filter(Booking.id == booking_id).with_for_update().first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    if booking.status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot cancel a {booking.status.value} booking.",
+        )
+    if (
+        booking.payment_status == "pending"
+        and db.query(PaymentTransaction).filter(PaymentTransaction.booking_id == booking.id).first()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A payment attempt is awaiting reconciliation; this booking cannot be cancelled yet.",
+        )
+
+    reason = (payload.reason.strip() if payload and payload.reason else "") or "Cancelled by GlamGo Admin"
+    booking.status = BookingStatus.CANCELLED
+    txn = db.query(PaymentTransaction).filter(
+        PaymentTransaction.booking_id == booking.id,
+        PaymentTransaction.status == "captured",
+    ).first()
+    if txn:
+        txn.status = "refund_pending"
+
+    db.add(Notification(
+        user_id=booking.customer_id,
+        type="booking",
+        text=f"Your {booking.title} appointment on {booking.date} at {booking.time} was cancelled. Reason: {reason}",
+    ))
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="ADMIN_CANCEL_BOOKING",
+        target_type="BOOKING",
+        target_id=str(booking.id),
+        details={"reason": reason, "previous_payment_status": booking.payment_status},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(booking)
+    PushService.notify_user_async(
+        db,
+        booking.customer_id,
+        "Booking Cancelled",
+        f"{booking.title} on {booking.date} at {booking.time} was cancelled.",
+        {"type": "booking", "id": booking.id},
+    )
+    return {"id": booking.id, "status": booking.status.value, "payment_status": booking.payment_status}
+
+
+@router.patch("/orders/{order_id}/cancel")
+def admin_cancel_order(
+    order_id: str,
+    request: Request,
+    payload: Optional[AdminCancelReasonRequest] = None,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found.")
+    if order.status not in (OrderStatus.PLACED, OrderStatus.PACKED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot cancel an order in '{order.status.value}' status.",
+        )
+    if (
+        order.payment_status == "pending"
+        and db.query(PaymentTransaction).filter(PaymentTransaction.order_id == order.id).first()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A payment attempt is awaiting reconciliation; this order cannot be cancelled yet.",
+        )
+
+    reason = (payload.reason.strip() if payload and payload.reason else "") or "Cancelled by GlamGo Admin"
+    order.status = OrderStatus.CANCELLED
+    for sub in (order.suborders or []):
+        if sub.status in (SubOrderStatus.PLACED, SubOrderStatus.PACKED):
+            sub.status = SubOrderStatus.CANCELLED
+
+    db.add(Notification(
+        user_id=order.customer_id,
+        type="order",
+        text=f"Your order #{order.id} has been cancelled. Reason: {reason}",
+    ))
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="ADMIN_CANCEL_ORDER",
+        target_type="ORDER",
+        target_id=str(order.id),
+        details={"reason": reason, "previous_payment_status": order.payment_status},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(order)
+    PushService.notify_user_async(
+        db,
+        order.customer_id,
+        "Order Cancelled",
+        f"Order #{order.id} was cancelled.",
+        {"type": "order", "id": order.id},
+    )
+    return {"id": order.id, "status": order.status.value, "payment_status": order.payment_status}
+
+
+@router.get("/governance")
+def get_admin_governance(_admin: User = Depends(require_admin)):
+    return {
+        "allowed_rights": [
+            {"id": "moderation", "title": "Partner Application Moderation", "desc": "Inspect full KYC/salon submissions, approve new partners, or reject with mandatory feedback."},
+            {"id": "catalog", "title": "Full Catalog Governance", "desc": "View active & inactive listings across Services, Salons, Products, and Specialists; update audience tags or safely remove/deactivate items."},
+            {"id": "users", "title": "Customer & Partner Access", "desc": "Search accounts, assign non-admin roles (customer, professional, salon owner, seller), and suspend or reactivate accounts."},
+            {"id": "operations", "title": "Safe Order & Booking Cancellation", "desc": "Cancel active bookings or placed/packed orders with automatic customer notifications and audit trails."},
+            {"id": "broadcast", "title": "Broadcast & Push Alerts", "desc": "Send announcements to all app users, customers, partners, or a single email via in-app + Firebase FCM."},
+            {"id": "diagnostics", "title": "Diagnostics & Audit Oversight", "desc": "Inspect 7-day client crashes, funnel metrics, and the append-only admin audit log."},
+        ],
+        "restricted_guardrails": [
+            {"id": "no_admin_escalation", "title": "No Admin Creation or Modification", "desc": "Admins cannot promote accounts to admin, demote themselves, or suspend/modify other admin accounts via the dashboard."},
+            {"id": "no_credentials", "title": "No Passwords, OTPs or Tokens", "desc": "Password hashes, login OTPs, Arrival PINs, and JWT secrets are strictly never returned to admin endpoints."},
+            {"id": "no_impersonation", "title": "No User Impersonation", "desc": "Admins cannot silently sign in as customers or partners or place orders/bookings on their behalf."},
+            {"id": "no_audit_tampering", "title": "Immutable Audit Log", "desc": "Audit entries are append-only; admins cannot edit or delete historical governance records."},
+            {"id": "no_payment_forgery", "title": "No Manual Payment Forgery", "desc": "Admins cannot mark unpaid bookings/orders as paid, override completed deliveries, or mint wallet credits directly."},
+            {"id": "no_in_transit_cancel", "title": "No Mid-Transit or Completed Cancellations", "desc": "Orders already in transit/delivered, completed bookings, and payments awaiting reconciliation are protected from accidental cancellation."},
+        ],
     }

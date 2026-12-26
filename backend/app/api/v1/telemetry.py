@@ -79,7 +79,10 @@ def get_telemetry_summary(
     _admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    bind = db.get_bind()
+    is_sqlite = bool(bind and bind.dialect.name == "sqlite")
+    now_utc = datetime.now(timezone.utc)
+    since = (now_utc.replace(tzinfo=None) if is_sqlite else now_utc) - timedelta(days=days)
 
     funnel_rows = (
         db.query(AppTelemetryEvent.event_name, func.count(AppTelemetryEvent.id))

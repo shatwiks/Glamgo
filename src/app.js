@@ -130,6 +130,15 @@ import {
   apiGetAuditLogs,
   apiGetAdminBookings,
   apiGetAdminOrders,
+  apiGetAdminCatalog,
+  apiUpdateCatalogAudience,
+  apiDeleteCatalogItem,
+  apiAdminCancelBooking,
+  apiAdminCancelOrder,
+  apiGetAdminPushStats,
+  apiSendAdminBroadcast,
+  apiGetAdminTelemetrySummary,
+  apiGetAdminGovernance,
   apiCreatePaymentOrder,
   apiVerifyPayment,
   apiCreateReview,
@@ -3354,15 +3363,19 @@ async function loadAdminData(){
   const token = tokenStorage.get();
   const requestId = ++adminLoadSequence;
   try {
-    const [stats, users, drafts, logs, bookings, orders, servicesRes, productsRes] = await Promise.allSettled([
+    const [stats, users, drafts, logs, bookings, orders, catalogRes, servicesRes, productsRes, pushRes, telRes, govRes] = await Promise.allSettled([
       apiGetAdminStats(),
       apiGetAdminUsers(),
       apiGetAdminDrafts(),
-      apiGetAuditLogs(),
+      apiGetAuditLogs(100),
       apiGetAdminBookings(),
       apiGetAdminOrders(),
+      apiGetAdminCatalog(),
       apiGetServices(),
-      apiGetProducts()
+      apiGetProducts(),
+      apiGetAdminPushStats(),
+      apiGetAdminTelemetrySummary(7),
+      apiGetAdminGovernance()
     ]);
     if(requestId !== adminLoadSequence || token !== tokenStorage.get() || state.user?.role !== 'admin') return;
     if(stats.status === 'fulfilled') state.adminStats = stats.value;
@@ -3371,9 +3384,25 @@ async function loadAdminData(){
     if(logs.status === 'fulfilled') state.adminAuditLogs = logs.value;
     if(bookings.status === 'fulfilled') state.adminBookings = bookings.value;
     if(orders.status === 'fulfilled') state.adminOrders = orders.value;
-    if(servicesRes.status === 'fulfilled') state.adminServices = servicesRes.value;
-    if(productsRes.status === 'fulfilled') state.adminProducts = productsRes.value;
-    state.adminDataError = [stats, users, drafts, logs, bookings, orders, servicesRes, productsRes].some(r => r.status === 'rejected') ? 'Some information could not be loaded. Retry to refresh the dashboard.' : '';
+    if(catalogRes.status === 'fulfilled' && catalogRes.value){
+      state.adminCatalog = catalogRes.value;
+      state.adminServices = catalogRes.value.services || [];
+      state.adminProducts = catalogRes.value.products || [];
+    } else {
+      if(servicesRes.status === 'fulfilled') state.adminServices = servicesRes.value;
+      if(productsRes.status === 'fulfilled') state.adminProducts = productsRes.value;
+      state.adminCatalog = {
+        services: servicesRes.status === 'fulfilled' ? (servicesRes.value || []) : (state.adminServices || []),
+        salons: [],
+        products: productsRes.status === 'fulfilled' ? (productsRes.value || []) : (state.adminProducts || []),
+        professionals: []
+      };
+    }
+    if(pushRes.status === 'fulfilled') state.adminPushStats = pushRes.value;
+    if(telRes.status === 'fulfilled') state.adminTelemetry = telRes.value;
+    if(govRes.status === 'fulfilled') state.adminGovernance = govRes.value;
+    const coreFailed = [stats, users, drafts, logs, bookings, orders].some(r => r.status === 'rejected');
+    state.adminDataError = coreFailed ? 'Some information could not be loaded. Retry to refresh the dashboard.' : '';
     state.adminDataLoaded = true;
     render();
   } catch(err) {
@@ -3381,13 +3410,42 @@ async function loadAdminData(){
   }
 }
 
+function adminBadgeClass(st){
+  const s = String(st || '').toLowerCase();
+  if(s.includes('cancel') || s.includes('reject') || s.includes('suspend')) return 'badge-cancelled';
+  if(s.includes('pending')) return 'badge-pending';
+  if(s.includes('transit')) return 'badge-in_transit';
+  return 'badge-approved';
+}
+
 function adminPage(){
   if(state.user?.role !== 'admin'){
     return '<div class="admin-shell"><main class="admin-main"><div class="admin-panel"><h2>Access Restricted</h2><p>Administrator privileges are required to view this command centre.</p><button class="btn btn-primary" data-action="landing">Return to GlamGo Store</button></div></main></div>';
   }
 
-  const tab = state.adminTab || 'overview';
+  let tab = state.adminTab || 'overview';
+  if(tab === 'services'){ tab = 'catalog'; state.adminCatalogKind = 'service'; }
+  if(tab === 'products'){ tab = 'catalog'; state.adminCatalogKind = 'product'; }
+
   const pendingCount = (state.adminDrafts || []).filter(d => d.status === 'PENDING').length;
+  const errCount = Number(state.adminTelemetry?.error_count || 0);
+  const navBtn = (id, ic, label, badgeHtml = '') =>
+    '<button class="admin-nav-item '+(tab===id?'active':'')+'" data-action="admin-tab" data-id="'+id+'">' +
+      icon(ic, 16) + '<span>'+label+'</span>' + badgeHtml +
+    '</button>';
+
+  const mobileOpts = [
+    ['overview','Overview'],
+    ['diagnostics','Diagnostics'+(errCount>0?' ('+errCount+')':'')],
+    ['broadcast','Broadcast Push'],
+    ['moderation','Partner applications'+(pendingCount>0?' ('+pendingCount+')':'')],
+    ['catalog','Catalog moderation'],
+    ['users','Users & accounts'],
+    ['bookings','Bookings'],
+    ['orders','Orders'],
+    ['audit-logs','Audit log'],
+    ['rights','Rights & Guardrails']
+  ];
 
   const sidebar = '<aside class="admin-sidebar">' +
     '<div class="admin-sidebar-brand">' +
@@ -3395,35 +3453,24 @@ function adminPage(){
       '<h3>Command Centre</h3>' +
       '<span>PLATFORM GOVERNANCE</span>' +
     '</div>' +
-    '<label class="dash-mobile-nav">Admin section<select id="admin-mobile-nav">'+[['overview','Overview'],['moderation','Partner applications'],['users','Users & accounts'],['bookings','Bookings'],['orders','Orders'],['services','Services'],['products','Products'],['audit-logs','Audit log']].map(([value,label])=>'<option value="'+value+'" '+(tab===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>' +
-    '<button class="admin-nav-item '+(tab==='overview'?'active':'')+'" data-action="admin-tab" data-id="overview">' +
-      icon('grid', 16) + '<span>Overview</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='moderation'?'active':'')+'" data-action="admin-tab" data-id="moderation">' +
-      icon('shield', 16) + '<span>Partner applications</span>' +
-      (pendingCount > 0 ? '<span class="admin-nav-badge">'+pendingCount+'</span>' : '') +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='users'?'active':'')+'" data-action="admin-tab" data-id="users">' +
-      icon('user', 16) + '<span>Users & accounts</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='bookings'?'active':'')+'" data-action="admin-tab" data-id="bookings">' +
-      icon('calendar', 16) + '<span>Bookings</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='orders'?'active':'')+'" data-action="admin-tab" data-id="orders">' +
-      icon('bag', 16) + '<span>Orders</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='services'?'active':'')+'" data-action="admin-tab" data-id="services">' +
-      icon('spark', 16) + '<span>Services</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='products'?'active':'')+'" data-action="admin-tab" data-id="products">' +
-      icon('truck', 16) + '<span>Products</span>' +
-    '</button>' +
-    '<button class="admin-nav-item '+(tab==='audit-logs'?'active':'')+'" data-action="admin-tab" data-id="audit-logs">' +
-      icon('clock', 16) + '<span>Audit log</span>' +
-    '</button>' +
+    '<label class="dash-mobile-nav">Admin section<select id="admin-mobile-nav">'+mobileOpts.map(([value,label])=>'<option value="'+value+'" '+(tab===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>' +
+    '<div class="admin-nav-group">Command</div>' +
+    navBtn('overview', 'grid', 'Overview') +
+    navBtn('diagnostics', 'shield', 'Diagnostics', errCount > 0 ? '<span class="admin-nav-badge">'+errCount+'</span>' : '') +
+    navBtn('broadcast', 'spark', 'Broadcast') +
+    '<div class="admin-nav-group">Moderation &amp; Catalog</div>' +
+    navBtn('moderation', 'shield', 'Applications', pendingCount > 0 ? '<span class="admin-nav-badge">'+pendingCount+'</span>' : '') +
+    navBtn('catalog', 'truck', 'Catalog') +
+    '<div class="admin-nav-group">Operations</div>' +
+    navBtn('users', 'user', 'Users &amp; accounts') +
+    navBtn('bookings', 'calendar', 'Bookings') +
+    navBtn('orders', 'bag', 'Orders') +
+    '<div class="admin-nav-group">Governance</div>' +
+    navBtn('audit-logs', 'clock', 'Audit log') +
+    navBtn('rights', 'shield', 'Rights &amp; Guardrails') +
     '<div style="margin-top:auto;padding-top:20px;border-top:1px solid rgba(255,255,255,0.1)">' +
       '<button class="admin-nav-item" data-action="partners">' +
-        icon('spark', 16) + '<span>Salon & Partner Portal</span>' +
+        icon('spark', 16) + '<span>Salon &amp; Partner Portal</span>' +
       '</button>' +
       '<button class="admin-nav-item" data-action="landing">' +
         icon('arrow', 16) + '<span>Exit to Store</span>' +
@@ -3436,18 +3483,49 @@ function adminPage(){
   if(tab === 'overview'){
     const stats = state.adminStats;
     const pending = (state.adminDrafts || []).filter(d => d.status === 'PENDING');
-    const logs = (state.adminAuditLogs || []).slice(0,4);
+    const logs = (state.adminAuditLogs || []).slice(0,5);
+    const pushStats = state.adminPushStats;
     const metric = (label, val, note) => '<div class="admin-kpi-card"><span>'+label+'</span><strong>'+(val == null ? '—' : val)+'</strong><small>'+note+'</small></div>';
-    mainContent = '<div class="dash-intro"><div><p class="dash-kicker">YOUR MARKETPLACE</p><h3>Good to see you'+(state.user?.name ? ', '+esc(state.user.name.split(' ')[0]) : '')+'.</h3><p>Review the activity that keeps GlamGo moving.</p></div></div>'+
-      '<div class="admin-kpi-grid">'+metric('PENDING APPLICATIONS', state.adminDataLoaded && !state.adminDataError ? pending.length : null, 'Awaiting review')+metric('TOTAL BOOKINGS', stats?.total_bookings, 'At-home and salon appointments')+metric('TOTAL ORDERS', stats?.total_orders, 'Product orders')+metric('CUSTOMERS', stats?.customers_count, 'Registered customer accounts')+'</div>'+
-      '<div class="dash-overview-grid"><section class="admin-panel"><div class="dash-panel-heading"><div><span class="dash-kicker">NEEDS ATTENTION</span><h2>Partner applications</h2></div><button class="dash-link" data-action="admin-tab" data-id="moderation">View all →</button></div>'+
-      (pending.length ? pending.slice(0,4).map(d=>'<div class="dash-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(d.role)+' · '+esc(d.applicant_name || 'Applicant')+'</small></div><button class="dash-link" data-action="admin-tab" data-id="moderation">Review →</button></div>').join('') : '<div class="dash-empty"><strong>'+(state.adminDataLoaded && !state.adminDataError ? 'All caught up' : state.adminDataError ? 'Applications unavailable' : 'Loading applications...')+'</strong><p>'+(state.adminDataLoaded && !state.adminDataError ? 'There are no pending applications.' : state.adminDataError ? 'Refresh to see the latest applications.' : 'Fetching latest partner applications.')+'</p></div>')+'</section>'+
-      '<section class="admin-panel"><div class="dash-panel-heading"><div><span class="dash-kicker">PLATFORM ACTIVITY</span><h2>Recent activity</h2></div><button class="dash-link" data-action="admin-tab" data-id="audit-logs">View log →</button></div>'+
-      (logs.length ? logs.map(l=>'<div class="dash-row"><div><strong>'+esc(l.action)+'</strong><small>'+esc(l.target_type)+' · '+new Date(l.created_at).toLocaleString()+'</small></div></div>').join('') : '<div class="dash-empty"><strong>No activity to show</strong><p>Administrative actions will appear here when available.</p></div>')+'</section></div>';
+    mainContent =
+      '<div class="dash-intro"><div><p class="dash-kicker">YOUR MARKETPLACE</p><h3>Good to see you'+(state.user?.name ? ', '+esc(state.user.name.split(' ')[0]) : '')+'.</h3><p>Live snapshot of GlamGo operations, revenue, push reach, and governance.</p></div><button class="btn btn-outline btn-sm" data-action="admin-refresh">Refresh Data</button></div>' +
+      '<div class="admin-quick-actions">' +
+        '<button class="btn btn-primary btn-sm" data-action="admin-tab" data-id="moderation">Review Pending Apps ('+pending.length+')</button>' +
+        '<button class="btn btn-outline btn-sm" data-action="admin-tab" data-id="broadcast">Send Broadcast</button>' +
+        '<button class="btn btn-outline btn-sm" data-action="admin-tab" data-id="catalog">Moderate Catalog</button>' +
+        '<button class="btn btn-outline btn-sm" data-action="admin-tab" data-id="diagnostics">View Diagnostics</button>' +
+        '<button class="btn btn-outline btn-sm" data-action="admin-tab" data-id="rights">Admin Rights &amp; Guardrails</button>' +
+      '</div>' +
+      '<div class="admin-kpi-grid">' +
+        metric('PENDING APPLICATIONS', state.adminDataLoaded && !state.adminDataError ? pending.length : null, 'Awaiting review') +
+        metric('TOTAL GMV', stats ? money(stats.gross_merchandise_value || 0) : null, 'Active bookings &amp; orders') +
+        metric('COMMISSION (15%)', stats ? money(stats.platform_commission || 0) : null, 'Estimated platform share') +
+        metric('PUSH-READY PHONES', pushStats ? pushStats.registered_devices : null, pushStats ? (pushStats.signed_in_devices+' signed in · '+pushStats.guest_devices+' guest') : 'FCM registered') +
+      '</div>' +
+      '<div class="admin-v-grid">' +
+        '<div class="admin-v-card"><span>At-Home Services GMV</span><strong>'+(stats ? money(stats.services_gmv || 0) : '—')+'</strong></div>' +
+        '<div class="admin-v-card"><span>Partner Salons GMV</span><strong>'+(stats ? money(stats.salons_gmv || 0) : '—')+'</strong></div>' +
+        '<div class="admin-v-card"><span>Beauty Store GMV</span><strong>'+(stats ? money(stats.ecommerce_gmv || 0) : '—')+'</strong></div>' +
+      '</div>' +
+      '<div class="admin-kpi-grid">' +
+        metric('CUSTOMERS', stats?.customers_count, 'Registered accounts') +
+        metric('BOOKINGS', stats?.total_bookings, 'All appointments') +
+        metric('ORDERS', stats?.total_orders, 'Retail purchases') +
+        metric('CLIENT ERRORS (7D)', state.adminTelemetry ? errCount : null, errCount > 0 ? 'Check Diagnostics tab' : 'Healthy') +
+      '</div>' +
+      '<div class="dash-overview-grid"><section class="admin-panel"><div class="dash-panel-heading"><div><span class="dash-kicker">NEEDS ATTENTION</span><h2>Partner applications</h2></div><button class="dash-link" data-action="admin-tab" data-id="moderation">View all</button></div>' +
+      (pending.length ? pending.slice(0,5).map(d=>'<div class="dash-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(d.role)+' · '+esc(d.applicant_name || 'Applicant')+'</small></div><div class="admin-actions"><button class="dash-link" data-action="admin-view-draft" data-id="'+d.id+'">Inspect</button><button class="btn btn-success btn-sm" data-action="admin-approve-draft" data-id="'+d.id+'">Approve</button></div></div>').join('') : '<div class="dash-empty"><strong>'+(state.adminDataLoaded && !state.adminDataError ? 'All caught up' : state.adminDataError ? 'Applications unavailable' : 'Loading applications...')+'</strong><p>'+(state.adminDataLoaded && !state.adminDataError ? 'There are no pending applications.' : state.adminDataError ? 'Refresh to see the latest applications.' : 'Fetching latest partner applications.')+'</p></div>')+'</section>' +
+      '<section class="admin-panel"><div class="dash-panel-heading"><div><span class="dash-kicker">PLATFORM ACTIVITY</span><h2>Recent audit activity</h2></div><button class="dash-link" data-action="admin-tab" data-id="audit-logs">View log</button></div>' +
+      (logs.length ? logs.map(l=>'<div class="dash-row"><div><strong>'+esc(l.action)+'</strong><small>'+esc(l.target_type)+' #'+esc(l.target_id||'')+' · '+new Date(l.created_at).toLocaleString()+'</small></div></div>').join('') : '<div class="dash-empty"><strong>No activity to show</strong><p>Administrative actions will appear here when available.</p></div>')+'</section></div>';
   } else if(tab === 'moderation'){
     const filter = state.adminDraftFilter || 'ALL';
-    let drafts = state.adminDrafts || [];
-    if(filter !== 'ALL') drafts = drafts.filter(d => d.status === filter);
+    const allDrafts = state.adminDrafts || [];
+    const counts = {
+      ALL: allDrafts.length,
+      PENDING: allDrafts.filter(d => d.status === 'PENDING').length,
+      APPROVED: allDrafts.filter(d => d.status === 'APPROVED').length,
+      REJECTED: allDrafts.filter(d => d.status === 'REJECTED').length,
+    };
+    let drafts = filter === 'ALL' ? allDrafts : allDrafts.filter(d => d.status === filter);
 
     mainContent = '<div class="admin-panel">' +
       '<div class="admin-panel-head">' +
@@ -3456,101 +3534,219 @@ function adminPage(){
           '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">Review applications from beauty professionals, salons, and product sellers.</p>' +
         '</div>' +
         '<div class="admin-actions">' +
-          ['ALL','PENDING','APPROVED','REJECTED'].map(f => '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-draft-filter" data-id="'+f+'">'+f+'</button>').join('') +
+          ['ALL','PENDING','APPROVED','REJECTED'].map(f => '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-draft-filter" data-id="'+f+'">'+f+' ('+counts[f]+')</button>').join('') +
         '</div>' +
       '</div>' +
-      (drafts.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Applicant</th><th>Role</th><th>Listing Title</th><th>Price</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead><tbody>' +
-        drafts.map(d => '<tr><td>#'+d.id+'</td><td><strong>'+esc(d.applicant_name||d.user_id)+'</strong><br><small>'+esc(d.applicant_email||'')+'</small></td><td><span class="badge badge-info">'+esc(d.role)+'</span></td><td><strong>'+esc(d.name)+'</strong><br><small style="color:var(--muted)">'+esc(d.description||'').slice(0,40)+'...</small><br><button class="dash-link" data-action="admin-view-draft" data-id="'+d.id+'">View details</button></td><td><strong>'+money(d.price)+'</strong></td><td><span class="badge badge-'+d.status.toLowerCase()+'">'+esc(d.status)+'</span>'+(d.rejection_reason?'<br><small style="color:#721c24">Note: '+esc(d.rejection_reason)+'</small>':'')+'</td><td><small>'+new Date(d.created_at).toLocaleDateString()+'</small></td><td>'+(d.status==='PENDING'?'<div class="admin-actions"><button class="btn btn-success btn-sm" data-action="admin-approve-draft" data-id="'+d.id+'">Approve</button><button class="btn btn-danger btn-sm" data-action="admin-reject-draft" data-id="'+d.id+'">Reject</button></div>':'<small style="color:var(--muted)">Moderated by #'+esc(d.reviewed_by||'Admin')+'</small>')+'</td></tr>').join('') +
+      (drafts.length ? '<label class="dash-search">Search applications<input type="search" data-dashboard-search="tbody tr" placeholder="Search by applicant, role or business name"></label><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Applicant</th><th>Role</th><th>Listing Title</th><th>Price</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead><tbody>' +
+        drafts.map(d => '<tr><td>#'+d.id+'</td><td><strong>'+esc(d.applicant_name||d.user_id)+'</strong><br><small>'+esc(d.applicant_email||'')+'</small></td><td><span class="badge badge-info">'+esc(d.role)+'</span></td><td><strong>'+esc(d.name)+'</strong><br><small style="color:var(--muted)">'+esc(d.description||'').slice(0,55)+'</small><br><button class="dash-link" data-action="admin-view-draft" data-id="'+d.id+'">View full application</button></td><td><strong>'+money(d.price)+'</strong></td><td><span class="badge '+adminBadgeClass(d.status)+'">'+esc(d.status)+'</span>'+(d.rejection_reason?'<br><small style="color:#721c24">Note: '+esc(d.rejection_reason)+'</small>':'')+'</td><td><small>'+new Date(d.created_at).toLocaleDateString()+'</small></td><td>'+(d.status==='PENDING'?'<div class="admin-actions"><button class="btn btn-success btn-sm" data-action="admin-approve-draft" data-id="'+d.id+'">Approve</button><button class="btn btn-danger btn-sm" data-action="admin-reject-draft" data-id="'+d.id+'">Reject</button></div>':'<small style="color:var(--muted)">Moderated by #'+esc(d.reviewed_by||'Admin')+'</small>')+'</td></tr>').join('') +
       '</tbody></table></div>' : '<div style="padding:40px;text-align:center;color:var(--muted)"><p>No partner applications in "'+filter+'" status.</p></div>') +
     '</div>';
   } else if(tab === 'users'){
     const q = (state.adminUserSearch || '').toLowerCase().trim();
     const filter = state.adminUserFilter || 'ALL';
-    let users = state.adminUsers || [];
+    const allUsers = state.adminUsers || [];
+    let users = allUsers;
     if(filter !== 'ALL') users = users.filter(u => (u.role || '').toLowerCase() === filter.toLowerCase());
     if(q) users = users.filter(u => (u.name||'').toLowerCase().includes(q) || (u.email||'').toLowerCase().includes(q));
 
     mainContent = '<div class="admin-panel">' +
       '<div class="admin-panel-head">' +
         '<div>' +
-          '<h2>Users & Role Management</h2>' +
-          '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">Search accounts, manage role permissions, and toggle access states.</p>' +
+          '<h2>Users &amp; Role Management</h2>' +
+          '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">Manage customer and partner roles. Admin accounts are strictly protected from dashboard modification or privilege escalation.</p>' +
         '</div>' +
         '<div class="admin-actions">' +
-          ['ALL','CUSTOMER','PROFESSIONAL','SALON_OWNER','SELLER','ADMIN'].map(f => '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-user-filter" data-id="'+f+'">'+f+'</button>').join('') +
+          ['ALL','CUSTOMER','PROFESSIONAL','SALON_OWNER','SELLER','ADMIN'].map(f => {
+            const cnt = f === 'ALL' ? allUsers.length : allUsers.filter(u => (u.role||'').toUpperCase() === f).length;
+            return '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-user-filter" data-id="'+f+'">'+f.replace('_',' ')+' ('+cnt+')</button>';
+          }).join('') +
         '</div>' +
       '</div>' +
       '<div class="admin-filter-bar">' +
         '<input id="admin-user-search" data-dashboard-search="tbody tr" value="'+esc(state.adminUserSearch || '')+'" placeholder="Search by name or email..." autocomplete="off">' +
         '<span style="font-size:11px;color:var(--muted);margin-left:auto">Displaying '+users.length+' accounts</span>' +
       '</div>' +
-      (users.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Name & Contact</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
-        users.map(u => '<tr><td>#'+u.id+'</td><td><strong>'+esc(u.name)+'</strong>'+(u.id===state.user.id?' <span class="badge badge-info">(You)</span>':'')+'<br><small>'+esc(u.email)+' · '+esc(u.phone||'N/A')+'</small></td><td><select class="admin-role-select" data-user-id="'+u.id+'" '+(u.id===state.user.id?'disabled':'')+'><option value="customer" '+(u.role==='customer'?'selected':'')+'>Customer</option><option value="professional" '+(u.role==='professional'?'selected':'')+'>Professional</option><option value="salon_owner" '+(u.role==='salon_owner'?'selected':'')+'>Salon Owner</option><option value="seller" '+(u.role==='seller'?'selected':'')+'>Product Seller</option><option value="admin" '+(u.role==='admin'?'selected':'')+'>Platform Admin</option></select></td><td><span class="badge badge-'+(u.is_active?'active':'suspended')+'">'+(u.is_active?'Active':'Suspended')+'</span></td><td>'+(u.id===state.user.id?'<small style="color:var(--muted)">Self-protection active</small>':'<button class="btn btn-sm '+(u.is_active?'btn-danger':'btn-success')+'" data-action="admin-toggle-user" data-id="'+u.id+'">'+(u.is_active?'Suspend Account':'Reactivate')+'</button>')+'</td></tr>').join('') +
+      (users.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Name &amp; Contact</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+        users.map(u => {
+          const isProtectedAdmin = String(u.role || '').toLowerCase() === 'admin';
+          const roleCell = isProtectedAdmin
+            ? '<span class="badge badge-protected">Protected Admin</span>'
+            : '<select class="admin-role-select" data-user-id="'+u.id+'"><option value="customer" '+(u.role==='customer'?'selected':'')+'>Customer</option><option value="professional" '+(u.role==='professional'?'selected':'')+'>Professional</option><option value="salon_owner" '+(u.role==='salon_owner'?'selected':'')+'>Salon Owner</option><option value="seller" '+(u.role==='seller'?'selected':'')+'>Product Seller</option></select>';
+          const actionCell = isProtectedAdmin
+            ? '<small style="color:var(--muted)">'+(u.id===state.user.id?'Your account (protected)':'Server-managed admin')+'</small>'
+            : '<button class="btn btn-sm '+(u.is_active?'btn-danger':'btn-success')+'" data-action="admin-toggle-user" data-id="'+u.id+'">'+(u.is_active?'Suspend Account':'Reactivate')+'</button>';
+          return '<tr><td>#'+u.id+'</td><td><strong>'+esc(u.name)+'</strong>'+(u.id===state.user.id?' <span class="badge badge-info">(You)</span>':'')+'<br><small>'+esc(u.email)+' · '+esc(u.phone||'N/A')+'</small></td><td>'+roleCell+'</td><td><span class="badge '+(u.is_active?'badge-active':'badge-suspended')+'">'+(u.is_active?'Active':'Suspended')+'</span></td><td>'+actionCell+'</td></tr>';
+        }).join('') +
       '</tbody></table></div>' : '<div style="padding:40px;text-align:center;color:var(--muted)"><p>No user accounts found matching query.</p></div>') +
     '</div>';
   } else if(tab === 'bookings'){
-    const bList = state.adminBookings || [];
+    const filter = state.adminBookingFilter || 'ALL';
+    const allB = state.adminBookings || [];
+    const bList = filter === 'ALL' ? allB : allB.filter(b => String(b.status||'').toUpperCase() === filter);
     mainContent = '<div class="admin-panel">' +
       '<div class="admin-panel-head">' +
-        '<div><h2>Global Platform Bookings</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">All at-home treatments and salon appointments across the platform.</p></div>' +
-        '<span class="admin-status-pulse"><i></i> '+bList.length+' Bookings</span>' +
+        '<div><h2>Global Platform Bookings</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Arrival PINs are intentionally hidden from admin view for privacy.</p></div>' +
+        '<div class="admin-actions">' +
+          ['ALL','PENDING','CONFIRMED','COMPLETED','CANCELLED'].map(f => '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-booking-filter" data-id="'+f+'">'+f+'</button>').join('') +
+        '</div>' +
       '</div>' +
       (bList.length ? '<label class="dash-search">Search bookings<input type="search" data-dashboard-search="tbody tr" placeholder="Search by customer, service or status"></label>' : '') +
-      (bList.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Service / Title</th><th>Customer</th><th>Type</th><th>Date & Time</th><th>Location</th><th>Price</th><th>Status</th></tr></thead><tbody>' +
-        bList.map(b => '<tr><td>#'+b.id+'</td><td><strong>'+esc(b.title)+'</strong></td><td>'+(b.customer_name ? '<strong>'+esc(b.customer_name)+'</strong><br><small style="color:var(--muted)">'+esc(b.customer_email || ('User #'+b.customer_id))+'</small>' : 'User #'+(b.customer_id||'-'))+'</td><td><span class="badge badge-info">'+esc(b.type)+'</span></td><td>'+formatDate(b.date)+' · '+esc(b.time)+'</td><td><small>'+esc(b.location)+'</small></td><td><strong>'+money(b.price)+'</strong></td><td><span class="badge badge-approved">'+esc(b.status||'Confirmed')+'</span></td></tr>').join('') +
-      '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No bookings recorded in database.</p>') +
+      (bList.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Service</th><th>Customer</th><th>Type</th><th>Date &amp; Time</th><th>Price</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody>' +
+        bList.map(b => {
+          const st = String(b.status||'pending').toLowerCase();
+          const canCancel = st === 'pending' || st === 'confirmed';
+          return '<tr><td>#'+esc(b.id)+'</td><td><strong>'+esc(b.title)+'</strong><br><small style="color:var(--muted)">'+esc(b.location||'')+'</small></td><td>'+(b.customer_name ? '<strong>'+esc(b.customer_name)+'</strong><br><small style="color:var(--muted)">'+esc(b.customer_email || ('User #'+b.customer_id))+'</small>' : 'User #'+(b.customer_id||'-'))+'</td><td><span class="badge badge-info">'+esc(b.type)+'</span></td><td>'+formatDate(b.date)+' · '+esc(b.time)+'</td><td><strong>'+money(b.price)+'</strong></td><td><span class="badge '+adminBadgeClass(b.payment_status)+'">'+esc(b.payment_status||'pending')+'</span></td><td><span class="badge '+adminBadgeClass(st)+'">'+esc(st.toUpperCase())+'</span></td><td>'+(canCancel?'<button class="btn btn-danger btn-sm" data-action="admin-cancel-booking" data-id="'+esc(b.id)+'">Cancel</button>':'<small style="color:var(--muted)">—</small>')+'</td></tr>';
+        }).join('') +
+      '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No bookings in "'+filter+'" status.</p>') +
     '</div>';
   } else if(tab === 'orders'){
-    const oList = state.adminOrders || [];
+    const filter = state.adminOrderFilter || 'ALL';
+    const allO = state.adminOrders || [];
+    const oList = filter === 'ALL' ? allO : allO.filter(o => String(o.status||'').toUpperCase() === filter);
     mainContent = '<div class="admin-panel">' +
       '<div class="admin-panel-head">' +
-        '<div><h2>Global E-Commerce Orders</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Beauty retail store purchases and shipment status.</p></div>' +
-        '<span class="admin-status-pulse"><i></i> '+oList.length+' Orders</span>' +
+        '<div><h2>Global E-Commerce Orders</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Only placed or packed orders can be cancelled by Admin. In-transit and delivered orders are protected.</p></div>' +
+        '<div class="admin-actions">' +
+          ['ALL','PLACED','PACKED','IN_TRANSIT','DELIVERED','CANCELLED'].map(f => '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-order-filter" data-id="'+f+'">'+f.replace('_',' ')+'</button>').join('') +
+        '</div>' +
       '</div>' +
       (oList.length ? '<label class="dash-search">Search orders<input type="search" data-dashboard-search="tbody tr" placeholder="Search by order, customer or status"></label>' : '') +
-      (oList.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total Amount</th><th>Payment</th><th>Address</th><th>Status</th></tr></thead><tbody>' +
+      (oList.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Order ID</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody>' +
         oList.map(o => {
+          const st = String(o.status||'placed').toLowerCase();
+          const canCancel = st === 'placed' || st === 'packed';
           const custHtml = o.customer_name
             ? '<strong>'+esc(o.customer_name)+'</strong><br><small style="color:var(--muted)">'+esc(o.customer_email || ('User #'+(o.customer_id || o.user_id || '')))+'</small>'
             : 'User #'+(o.customer_id || o.user_id || '-');
           const itemsHtml = (o.items && o.items.length)
             ? o.items.map(i=>esc(i.name)+' × '+i.qty).join(', ')
             : (o.items_count ? o.items_count + ' items' : '-');
-          return '<tr><td><strong>'+esc(o.id)+'</strong></td><td>'+custHtml+'</td><td>'+itemsHtml+'</td><td><strong>'+money(o.total)+'</strong></td><td>'+esc(o.payment_method||'UPI')+'</td><td><small>'+esc(o.address_label||'')+(o.address_text ? ' — '+esc(o.address_text) : '')+'</small></td><td><span class="badge badge-approved">'+esc(o.status||'Placed')+'</span></td></tr>';
+          return '<tr><td><strong>'+esc(o.id)+'</strong><br><small style="color:var(--muted)">'+esc(o.address_label||'')+'</small></td><td>'+custHtml+'</td><td>'+itemsHtml+'</td><td><strong>'+money(o.total)+'</strong></td><td>'+esc(o.payment_method||'UPI')+'<br><small>'+esc(o.payment_status||'')+'</small></td><td><span class="badge '+adminBadgeClass(st)+'">'+esc(st.replace('_',' ').toUpperCase())+'</span></td><td>'+(canCancel?'<button class="btn btn-danger btn-sm" data-action="admin-cancel-order" data-id="'+esc(o.id)+'">Cancel</button>':'<small style="color:var(--muted)">Protected</small>')+'</td></tr>';
         }).join('') +
-      '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No orders recorded in database.</p>') +
+      '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No orders in "'+filter+'" status.</p>') +
     '</div>';
-  } else if(tab === 'services'){
+  } else if(tab === 'catalog'){
+    const kind = state.adminCatalogKind || 'service';
+    const cat = state.adminCatalog || { services: state.adminServices || [], salons: [], products: state.adminProducts || [], professionals: [] };
+    const map = {
+      service: { label: 'Services', rows: cat.services || [] },
+      salon: { label: 'Salons', rows: cat.salons || [] },
+      product: { label: 'Products', rows: cat.products || [] },
+      professional: { label: 'Specialists', rows: cat.professionals || [] }
+    };
+    const active = map[kind] || map.service;
     mainContent = '<div class="admin-panel">' +
-      '<div class="admin-panel-head"><div><h2>Services Catalog</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Platform doorstep and salon treatments.</p></div><span class="badge badge-info">'+state.adminServices.length+' Services</span></div>' +
-      '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Name</th><th>Category</th><th>Duration</th><th>Price</th><th>Rating</th><th>Suitable for</th></tr></thead><tbody>' +
-        state.adminServices.map(s => '<tr><td>'+s.id+'</td><td><strong>'+esc(s.name)+'</strong></td><td><span class="badge badge-info">'+esc(s.category)+'</span></td><td>'+esc(s.duration)+'</td><td><strong>'+money(s.price)+'</strong></td><td>'+s.rating+' ★ ('+s.reviews+')</td><td><select id="service-audience-'+esc(s.id)+'" aria-label="Audience for '+esc(s.name)+'">'+audienceOptions(s.audience)+'</select><button type="button" data-action="admin-save-audience" data-id="'+esc(s.id)+'">Save</button></td></tr>').join('') +
-      '</tbody></table></div>' +
+      '<div class="admin-panel-head">' +
+        '<div><h2>Unified Catalog Moderation</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Update audience visibility or safely remove/deactivate listings across all 4 verticals.</p></div>' +
+        '<div class="admin-actions">' +
+          Object.entries(map).map(([k, v]) => '<button class="btn btn-sm '+(kind===k?'btn-primary':'btn-outline')+'" data-action="admin-catalog-kind" data-id="'+k+'">'+v.label+' ('+v.rows.length+')</button>').join('') +
+        '</div>' +
+      '</div>' +
+      '<label class="dash-search">Search '+active.label.toLowerCase()+'<input type="search" data-dashboard-search="tbody tr" placeholder="Filter by title, brand, category or city"></label>' +
+      (active.rows.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Title</th><th>Details</th><th>Price</th><th>Status</th><th>Audience</th><th>Action</th></tr></thead><tbody>' +
+        active.rows.map(item => {
+          const id = String(item.id);
+          const sub = [item.brand, item.category, item.specialty, item.area, item.city].filter(Boolean).join(' · ');
+          const activeFlag = item.is_active === false ? 'Inactive' : (item.is_verified === false ? 'Unverified' : 'Live');
+          return '<tr><td><small>'+esc(id)+'</small></td><td><strong>'+esc(item.name)+'</strong></td><td><small>'+esc(sub || '—')+'</small></td><td><strong>'+money(item.price || 0)+'</strong></td><td><span class="badge '+(activeFlag==='Live'?'badge-approved':'badge-cancelled')+'">'+activeFlag+'</span></td><td><select id="catalog-audience-'+esc(kind)+'-'+esc(id)+'" aria-label="Audience for '+esc(item.name)+'">'+audienceOptions(item.audience)+'</select> <button type="button" class="btn btn-outline btn-sm" data-action="admin-save-audience" data-kind="'+esc(kind)+'" data-id="'+esc(id)+'">Save</button></td><td><button type="button" class="btn btn-danger btn-sm" data-action="admin-delete-catalog" data-kind="'+esc(kind)+'" data-id="'+esc(id)+'">Remove</button></td></tr>';
+        }).join('') +
+      '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No '+active.label.toLowerCase()+' loaded yet. Click Refresh if backend update is pending.</p>') +
     '</div>';
-  } else if(tab === 'products'){
+  } else if(tab === 'broadcast'){
+    const ps = state.adminPushStats || { active_users: 0, registered_devices: 0, signed_in_devices: 0, guest_devices: 0 };
     mainContent = '<div class="admin-panel">' +
-      '<div class="admin-panel-head"><div><h2>Products</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Beauty store retail inventory.</p></div><span class="badge badge-info">'+state.adminProducts.length+' Products</span></div>' +
-      '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Brand</th><th>Product Name</th><th>Category</th><th>Price</th><th>Tag</th></tr></thead><tbody>' +
-        state.adminProducts.map(p => '<tr><td>'+p.id+'</td><td><strong>'+esc(p.brand)+'</strong></td><td>'+esc(p.name)+'</td><td><span class="badge badge-info">'+esc(p.category)+'</span></td><td><strong>'+money(p.price)+'</strong></td><td>'+(p.tag?'<span class="badge badge-approved">'+esc(p.tag)+'</span>':'-')+'</td></tr>').join('') +
-      '</tbody></table></div>' +
+      '<div class="admin-panel-head"><div><h2>Broadcast Push Notification</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Delivers both an in-app Notifications Center entry and a Firebase FCM lock-screen alert.</p></div></div>' +
+      '<div class="admin-kpi-grid">' +
+        '<div class="admin-kpi-card"><span>ACTIVE USERS</span><strong>'+ps.active_users+'</strong><small>Eligible in-app recipients</small></div>' +
+        '<div class="admin-kpi-card"><span>PUSH-READY PHONES</span><strong>'+ps.registered_devices+'</strong><small>'+ps.signed_in_devices+' signed in · '+ps.guest_devices+' guest</small></div>' +
+      '</div>' +
+      '<form id="admin-broadcast-form" class="admin-bc-form">' +
+        '<label>Target Audience<select name="target" id="admin-bc-target"><option value="all">All App Users (including Guests)</option><option value="customers">Customers Only</option><option value="partners">Partners Only (Pros / Salons / Sellers)</option><option value="email">Single Email Address</option></select></label>' +
+        '<label id="admin-bc-email-wrap" hidden>Recipient Email<input name="target_email" type="email" placeholder="user@example.com"></label>' +
+        '<label>Notification Title<input name="title" required maxlength="120" placeholder="e.g. Weekend Glow Offer"></label>' +
+        '<label>Message Body<textarea name="body" required maxlength="400" rows="3" placeholder="e.g. Use GLAM10 for 10% off at-home facials today."></textarea></label>' +
+        '<div><button class="btn btn-primary" type="submit">Send Notification Now</button></div>' +
+      '</form>' +
+    '</div>';
+  } else if(tab === 'diagnostics'){
+    const tm = state.adminTelemetry || { window_days: 7, funnel_counts: {}, error_count: 0, recent_errors: [] };
+    const funnelEntries = Object.entries(tm.funnel_counts || {}).sort((a,b) => Number(b[1]) - Number(a[1]));
+    const totalEvents = funnelEntries.reduce((acc, [,n]) => acc + Number(n || 0), 0);
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Diagnostics &amp; Health ('+tm.window_days+'d)</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Live telemetry across mobile app and web clients. Sensitive values are automatically stripped server-side.</p></div><button class="btn btn-outline btn-sm" data-action="admin-refresh">Refresh</button></div>' +
+      '<div class="admin-kpi-grid">' +
+        '<div class="admin-kpi-card"><span>CLIENT ERRORS ('+tm.window_days+'D)</span><strong style="color:'+(tm.error_count>0?'#8f2720':'#1e6b45')+'">'+tm.error_count+'</strong><small>'+(tm.error_count>0?'Investigate below':'Zero crashes reported')+'</small></div>' +
+        '<div class="admin-kpi-card"><span>TRACKED FUNNEL EVENTS</span><strong>'+totalEvents+'</strong><small>Across web &amp; mobile</small></div>' +
+      '</div>' +
+      '<div class="dash-overview-grid">' +
+        '<section class="admin-panel" style="margin:0"><h3>Funnel Breakdown</h3>' +
+          (funnelEntries.length ? funnelEntries.map(([name, cnt]) => '<div class="admin-funnel-row"><span>'+esc(name)+'</span><strong>'+cnt+'</strong></div>').join('') : '<p>No funnel events recorded in the last '+tm.window_days+' days.</p>') +
+        '</section>' +
+        '<section class="admin-panel" style="margin:0"><h3>Recent Client Errors</h3>' +
+          ((tm.recent_errors||[]).length ? tm.recent_errors.map(err => '<div class="admin-gov-item"><strong>'+esc(err.event_name)+' · '+esc(err.platform)+(err.screen?' · '+esc(err.screen):'')+'</strong><p>'+esc((err.metadata && err.metadata.message) || '')+'</p><small style="color:var(--muted)">'+esc(err.created_at ? new Date(err.created_at).toLocaleString() : '')+'</small></div>').join('') : '<p style="color:#1e6b45;font-weight:700">Zero client crashes in the last '+tm.window_days+' days.</p>') +
+        '</section>' +
+      '</div>' +
     '</div>';
   } else if(tab === 'audit-logs'){
     const logs = state.adminAuditLogs || [];
     mainContent = '<div class="admin-panel">' +
-      '<div class="admin-panel-head"><div><h2>Immutable Administrative Audit log</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Recorded administrative actions and their details.</p></div><span class="admin-status-pulse"><i></i> '+logs.length+' Events Logged</span></div>' +
-      (logs.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Timestamp</th><th>Admin Actor</th><th>Action</th><th>Target</th><th>Client IP</th><th>Event Metadata</th></tr></thead><tbody>' +
-        logs.map(l => '<tr><td><small>'+new Date(l.created_at).toLocaleString()+'</small></td><td><strong>'+esc(l.admin_name||('Admin #'+l.admin_id))+'</strong><br><small>'+esc(l.admin_email||'')+'</small></td><td><span class="badge badge-info">'+esc(l.action)+'</span></td><td>'+esc(l.target_type)+' #'+esc(l.target_id||'-')+'</td><td><code>'+esc(l.ip_address||'127.0.0.1')+'</code></td><td><pre style="margin:0;font-size:10px;font-family:monospace;max-width:240px;overflow-x:auto">'+esc(JSON.stringify(l.details||{}))+'</pre></td></tr>').join('') +
+      '<div class="admin-panel-head"><div><h2>Immutable Administrative Audit Log</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Append-only governance history. Records cannot be edited or deleted.</p></div><span class="badge badge-protected">Read-only · '+logs.length+' Events</span></div>' +
+      (logs.length ? '<label class="dash-search">Search audit log<input type="search" data-dashboard-search="tbody tr" placeholder="Search by admin, action or target"></label><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Timestamp</th><th>Admin Actor</th><th>Action</th><th>Target</th><th>Client IP</th><th>Event Metadata</th></tr></thead><tbody>' +
+        logs.map(l => '<tr><td><small>'+new Date(l.created_at).toLocaleString()+'</small></td><td><strong>'+esc(l.admin_name||('Admin #'+l.admin_id))+'</strong><br><small>'+esc(l.admin_email||'')+'</small></td><td><span class="badge badge-info">'+esc(l.action)+'</span></td><td>'+esc(l.target_type)+' #'+esc(l.target_id||'-')+'</td><td><code>'+esc(l.ip_address||'—')+'</code></td><td><pre style="margin:0;font-size:10px;font-family:monospace;max-width:240px;overflow-x:auto">'+esc(JSON.stringify(l.details||{}))+'</pre></td></tr>').join('') +
       '</tbody></table></div>' : '<p style="color:var(--muted);padding:20px">No audit events recorded yet.</p>') +
     '</div>';
+  } else if(tab === 'rights'){
+    const gov = state.adminGovernance || {
+      allowed_rights: [
+        { title: 'Partner Application Moderation', desc: 'Inspect KYC/salon submissions, approve partners, or reject with feedback.' },
+        { title: 'Full Catalog Governance', desc: 'Moderate Services, Salons, Products, and Specialists; adjust audience tags or safely remove items.' },
+        { title: 'Customer & Partner Access', desc: 'Search accounts, assign non-admin roles, and suspend or reactivate accounts.' },
+        { title: 'Safe Booking & Order Cancellation', desc: 'Cancel active bookings or placed/packed orders with notifications and audit logs.' },
+        { title: 'Broadcast & Push Alerts', desc: 'Send announcements to all app users, customers, partners, or a single email.' },
+        { title: 'Diagnostics & Audit Oversight', desc: 'Monitor 7-day errors, funnel events, and the immutable audit log.' }
+      ],
+      restricted_guardrails: [
+        { title: 'No Admin Creation or Modification', desc: 'Cannot promote accounts to admin, demote yourself, or suspend other admin accounts.' },
+        { title: 'No Passwords, OTPs or Tokens', desc: 'Password hashes, login OTPs, Arrival PINs, and secrets are never exposed.' },
+        { title: 'No User Impersonation', desc: 'Cannot silently sign in as customers or partners or place bookings on their behalf.' },
+        { title: 'Immutable Audit Log', desc: 'Cannot edit or delete historical governance entries.' },
+        { title: 'No Manual Payment Forgery', desc: 'Cannot mark unpaid bookings/orders as paid or mint wallet credits directly.' },
+        { title: 'No Mid-Transit or Completed Cancellations', desc: 'In-transit/delivered orders, completed bookings, and pending payment reconciliations are protected.' }
+      ]
+    };
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Admin Rights &amp; Platform Guardrails</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Transparent boundary between operational authority and protected system safety rules.</p></div></div>' +
+      '<div class="admin-gov-grid">' +
+        '<section class="admin-panel" style="margin:0;border-color:#c8decb"><span class="dash-kicker" style="color:#1e6b45">ENABLED RIGHTS</span><h3>What Admin Can Do</h3>' +
+          gov.allowed_rights.map(r => '<div class="admin-gov-item"><strong>'+esc(r.title)+'</strong><p>'+esc(r.desc)+'</p></div>').join('') +
+        '</section>' +
+        '<section class="admin-panel" style="margin:0;border-color:#e8c7c4"><span class="dash-kicker" style="color:#8f2720">RESTRICTED GUARDRAILS</span><h3>What Admin Cannot Do</h3>' +
+          gov.restricted_guardrails.map(r => '<div class="admin-gov-item"><strong>'+esc(r.title)+'</strong><p>'+esc(r.desc)+'</p></div>').join('') +
+        '</section>' +
+      '</div>' +
+    '</div>';
   }
+
+  const pageTitles = {
+    overview: 'Marketplace overview',
+    moderation: 'Partner applications',
+    users: 'Users & accounts',
+    bookings: 'Bookings',
+    orders: 'Orders',
+    catalog: 'Catalog moderation',
+    broadcast: 'Broadcast push',
+    diagnostics: 'Diagnostics & health',
+    'audit-logs': 'Audit log',
+    rights: 'Rights & guardrails'
+  };
 
   return '<div class="admin-shell">' +
     sidebar +
     '<main class="admin-main">' +
       '<div class="admin-header">' +
         '<div>' +
-          '<p class="dash-kicker">GLAMGO / ADMIN</p><h1>'+esc(({overview:'Marketplace overview', moderation:'Partner applications', users:'Users & accounts', bookings:'Bookings', orders:'Orders', services:'Services', products:'Products', 'audit-logs':'Audit log'})[tab] || 'Marketplace')+'.</h1>' +
-          '<p>Manage the marketplace and review your latest activity.</p>' +
+          '<p class="dash-kicker">GLAMGO / ADMIN</p><h1>'+esc(pageTitles[tab] || 'Marketplace')+'.</h1>' +
+          '<p>Manage the marketplace cleanly with built-in governance guardrails.</p>' +
         '</div>' +
         '<div class="dash-account">'+icon('user',17)+' <span>'+esc(state.user.name)+'</span></div>' +
       '</div>' +
@@ -4613,8 +4809,50 @@ async function action(el){
     document.querySelector('.audience-choice[data-id="'+id+'"]')?.focus({ preventScroll: true });
   }
   else if(a==='admin-save-audience'){
-    const value = document.getElementById('service-audience-'+id)?.value;
-    try { await apiRequest('/admin/catalog/service/'+encodeURIComponent(id)+'/audience', { method:'PUT', body:JSON.stringify({audience:value}) }); toast('Service audience saved'); await loadAdminData(); } catch(err){ toast(err.message || 'Could not save audience'); }
+    const kind = el.dataset.kind || 'service';
+    const value = document.getElementById('catalog-audience-'+kind+'-'+id)?.value || document.getElementById('service-audience-'+id)?.value;
+    try {
+      await apiUpdateCatalogAudience(kind, id, value);
+      toast('Audience updated to '+value);
+      await loadAdminData();
+    } catch(err){ toast(err.message || 'Could not save audience'); }
+  }
+  else if(a==='admin-delete-catalog'){
+    const kind = el.dataset.kind || 'service';
+    if(!confirm('Remove or deactivate this '+kind+' listing?')) return;
+    try {
+      const res = await apiDeleteCatalogItem(kind, id);
+      toast('Listing '+ (res?.status || 'removed'));
+      await loadAdminData();
+    } catch(err){ toast(err.message || 'Could not remove listing'); }
+  }
+  else if(a==='admin-catalog-kind'){
+    state.adminCatalogKind = id;
+    render();
+  }
+  else if(a==='admin-booking-filter'){
+    state.adminBookingFilter = id;
+    render();
+  }
+  else if(a==='admin-order-filter'){
+    state.adminOrderFilter = id;
+    render();
+  }
+  else if(a==='admin-cancel-booking'){
+    if(!confirm('Cancel booking #'+id+'? Customer will be notified.')) return;
+    try {
+      await apiAdminCancelBooking(id, 'Cancelled by GlamGo Admin');
+      toast('Booking cancelled');
+      await loadAdminData();
+    } catch(err){ toast(err.message || 'Could not cancel booking'); }
+  }
+  else if(a==='admin-cancel-order'){
+    if(!confirm('Cancel order #'+id+'? Only placed/packed orders can be cancelled.')) return;
+    try {
+      await apiAdminCancelOrder(id, 'Cancelled by GlamGo Admin');
+      toast('Order cancelled');
+      await loadAdminData();
+    } catch(err){ toast(err.message || 'Could not cancel order'); }
   }
   else if(a==='discover-goal'){
     const experience = el.dataset.experience;
@@ -7107,6 +7345,22 @@ document.addEventListener('submit', async e => {
       toast(err.message || 'Failed to submit review');
     }
   }
+  else if(f.id === 'admin-broadcast-form'){
+    const target = String(d.get('target') || 'all');
+    const target_email = String(d.get('target_email') || '').trim();
+    const title = String(d.get('title') || '').trim();
+    const body = String(d.get('body') || '').trim();
+    if(!title || !body){ toast('Title and message are required'); return; }
+    if(target === 'email' && !target_email.includes('@')){ toast('Enter a valid email address'); return; }
+    try {
+      const res = await apiSendAdminBroadcast({ target, target_email: target==='email'?target_email:undefined, title, body, type:'system' });
+      toast('Sent to '+res.users_notified+' users · '+res.push_accepted+'/'+res.devices_targeted+' phones');
+      f.reset();
+      await loadAdminData();
+    } catch(err){
+      toast('Broadcast failed: ' + (err.message || 'Server error'));
+    }
+  }
   else if(f.id === 'admin-reject-form'){
     const reason = String(d.get('reason')).trim();
     if(!state.selectedDraftId || !reason){
@@ -7356,6 +7610,10 @@ document.addEventListener('change', async e => {
   if(e.target.id === 'checkout-address'){
     state.selectedCheckoutAddressIdx = Number(e.target.value || 0);
     invalidateCheckoutState(false);
+  }
+  if(e.target.id === 'admin-bc-target'){
+    const wrap = document.getElementById('admin-bc-email-wrap');
+    if(wrap) wrap.hidden = e.target.value !== 'email';
   }
   if(e.target.classList.contains('admin-role-select') && e.target.dataset.userId){
     const userId = Number(e.target.dataset.userId);

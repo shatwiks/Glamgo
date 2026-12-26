@@ -142,8 +142,9 @@ export async function apiRequest(endpoint, options = {}) {
       return await apiRequest(endpoint, { ...options, _coldRetried: true, headers });
     }
 
-    // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (never on /auth/ or /payments/ gateway errors)
-    if (res.status === 401 && !options._retry && !endpoint.startsWith('/auth/') && !endpoint.startsWith('/payments/')) {
+    // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (allow /auth/me; skip auth flows & /payments/ gateway errors)
+    const isNonRefreshableAuth = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/otp/', '/auth/password-reset/'].some(p => endpoint.startsWith(p));
+    if (res.status === 401 && !options._retry && !isNonRefreshableAuth && !endpoint.startsWith('/payments/')) {
       const refreshToken = tokenStorage.getRefresh();
       if (refreshToken) {
         try {
@@ -753,6 +754,56 @@ export async function apiGetAdminBookings() {
 
 export async function apiGetAdminOrders() {
   return await apiRequest('/admin/orders');
+}
+
+export async function apiGetAdminCatalog() {
+  return await apiRequest('/admin/catalog');
+}
+
+export async function apiUpdateCatalogAudience(kind, itemId, audience) {
+  return await apiRequest(`/admin/catalog/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}/audience`, {
+    method: 'PUT',
+    body: JSON.stringify({ audience }),
+  });
+}
+
+export async function apiDeleteCatalogItem(kind, itemId) {
+  return await apiRequest(`/admin/catalog/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function apiAdminCancelBooking(bookingId, reason = '') {
+  return await apiRequest(`/admin/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+    method: 'PATCH',
+    body: JSON.stringify({ reason: reason || undefined }),
+  });
+}
+
+export async function apiAdminCancelOrder(orderId, reason = '') {
+  return await apiRequest(`/admin/orders/${encodeURIComponent(orderId)}/cancel`, {
+    method: 'PATCH',
+    body: JSON.stringify({ reason: reason || undefined }),
+  });
+}
+
+export async function apiGetAdminPushStats() {
+  return await apiRequest('/admin/notifications/stats');
+}
+
+export async function apiSendAdminBroadcast(payload) {
+  return await apiRequest('/admin/notifications/broadcast', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiGetAdminTelemetrySummary(days = 7) {
+  return await apiRequest(`/telemetry/summary?days=${encodeURIComponent(days)}`);
+}
+
+export async function apiGetAdminGovernance() {
+  return await apiRequest('/admin/governance');
 }
 
 // Payments

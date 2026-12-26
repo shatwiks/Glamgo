@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "glamgo-super-secure-production-jwt-secret-key-cormorant-2026"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30  # Hardened to 30 minutes (was 1440)
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     # Database
     DATABASE_URL: str = "postgresql+psycopg://glamgo:glamgo_secret@127.0.0.1:5439/glamgo_db"

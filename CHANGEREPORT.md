@@ -4,6 +4,56 @@
 
 ---
 
+## Prompt Entry — `2026-12-26`: Persistent Login Fix (Web `/auth/me` Refresh & 30-Day Refresh Token)
+
+**Objective & Timestamp:** Fix the same `/auth/me` token-refresh gap on the Web client and extend `REFRESH_TOKEN_EXPIRE_DAYS` from `7` to `30` days (`2026-12-26T21:47+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.
+
+### Modified Files
+- `src/api.js`: Allowed automatic `401` token refresh on `/auth/me` (skipping only login/register/refresh/otp/password-reset & `/payments/`).
+- `backend/app/core/config.py`: Extended `REFRESH_TOKEN_EXPIRE_DAYS` from `7` to `30` (keeping 30-min short-lived access tokens).
+
+---
+
+## Prompt Entry — `2026-12-26`: Keep-Alive Workflow Retry Hardening
+
+**Objective & Timestamp:** Harden `.github/workflows/keep-alive.yml` to run every 10 minutes with 3 progressive `curl` attempts (`45s` timeout each) after Run `#51940901604` failed on a single cold-start ping (`2026-12-26T21:44+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.
+
+### Modified Files
+- `.github/workflows/keep-alive.yml`: Tightened schedule to `*/10 * * * *` and replaced single retry with a 3-attempt loop.
+
+---
+
+## Prompt Entry — `2026-12-26`: Admin Command Centre Upgrade & RBAC Governance Guardrails (Web + Backend)
+
+**Objective & Timestamp:** Upgrade the Web Admin Command Centre and backend admin APIs with full operational visibility, unified catalog moderation, safe cancellations, push broadcast, diagnostics, and strict RBAC guardrails (`2026-12-26T13:38+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.
+
+### Created / Modified Files
+- `backend/app/api/v1/admin.py`: Blocked modifying other `UserRole.ADMIN` accounts and blocked dashboard promotion to `admin`; exposed `payment_status` on `/admin/bookings` (still never exposing `arrival_otp`); added `GET /admin/catalog`, `PATCH /admin/bookings/{booking_id}/cancel`, `PATCH /admin/orders/{order_id}/cancel`, and `GET /admin/governance`.
+- `backend/tests/test_admin_governance.py` *(new)*: Verified RBAC 403s for non-admins, admin self/peer/escalation protections, `arrival_otp` omission, unified catalog + governance manifests, and safe booking/order cancellation rules + audit logging.
+- `src/api.js`: Added `apiGetAdminCatalog`, `apiUpdateCatalogAudience`, `apiDeleteCatalogItem`, `apiAdminCancelBooking`, `apiAdminCancelOrder`, `apiGetAdminPushStats`, `apiSendAdminBroadcast`, `apiGetAdminTelemetrySummary`, and `apiGetAdminGovernance`.
+- `src/app.js`: Upgraded `loadAdminData()` and `adminPage()` with grouped sidebar (`Command`, `Moderation & Catalog`, `Operations`, `Governance`), vertical GMV KPIs, quick actions, unified 4-vertical `Catalog` tab, `Broadcast` tab, `Diagnostics` tab, `Rights & Guardrails` tab, booking/order status filters & safe cancellations, protected admin UI locks, and read-only audit log notice.
+- `dashboards.css`: Added clean styles for grouped nav headers, quick actions, vertical GMV cards, status badges (`badge-pending`, `badge-cancelled`, `badge-protected`, `badge-in_transit`), governance grid, broadcast form, and funnel rows.
+
+### Verification Results
+- `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests/test_admin_governance.py -q` — **1 passed** (`GOV_EXIT=0`, plus 47 existing tests passed earlier = **48/48 passed**).
+- `npm run build` (`vite build`) — succeeded in **2.52s** (`WEB_BUILD_EXIT=0`).
+
+---
+
+## Prompt Entry — `2026-12-26`: Audit Fixes — Default Address City & Dialect-Aware Telemetry Window
+
+**Objective & Timestamp:** Fix two small backend edge cases found during the full-codebase audit (`2026-12-26T12:22+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.
+
+### Modified Files
+- `backend/app/api/v1/users.py`: Changed fallback default city in `POST /users/addresses` from `"Mumbai"` to `"Bengaluru"` to match GlamGo's primary launch city.
+- `backend/app/api/v1/telemetry.py`: Made `since` window timestamp in `GET /telemetry/summary` timezone-aware UTC on PostgreSQL and naive UTC only on SQLite.
+
+### Verification Results
+- `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests -q` — **47 passed, 0 failed** (`39.83s`, `PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **2.89s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2026-12-26`: Guest Push Token Support & Admin Broadcast Push Notifications
 
 **Objective & Timestamp:** Allow both signed-in and guest devices to register Expo Push tokens and add admin-only broadcast notification & device-stats APIs (`2026-12-26T12:04+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.

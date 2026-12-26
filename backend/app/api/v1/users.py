@@ -117,7 +117,7 @@ def add_address(
         user_id=user.id,
         label=addr.label.strip(),
         text=addr.text.strip(),
-        city=addr.city.strip() if addr.city else "Mumbai",
+        city=addr.city.strip() if addr.city else "Bengaluru",
         is_default=addr.is_default or False
     )
     db.add(new_addr)
