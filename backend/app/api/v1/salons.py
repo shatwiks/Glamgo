@@ -7,6 +7,7 @@ from backend.app.core.database import get_db
 from backend.app.models.catalog import Salon, SalonStaff
 from backend.app.schemas.catalog import SalonResponse, SalonCreate, SalonStaffResponse
 from backend.app.services.cache_service import cache_service
+from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 from backend.app.api.deps import require_salon_owner
 
 router = APIRouter()
@@ -112,7 +113,7 @@ def get_salons(
     max_distance_km: Optional[float] = Query(None, gt=0, le=200),
     db: Session = Depends(get_db)
 ):
-    cache_key = f"glamgo:catalog:salons:v4:{category}:{sort}:{query}:{city}:{audience}:{lat}:{lng}:{max_distance_km}"
+    cache_key = f"glamgo:catalog:salons:v5:{category}:{sort}:{query}:{city}:{audience}:{lat}:{lng}:{max_distance_km}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -121,6 +122,8 @@ def get_salons(
     salons = db.query(Salon).options(selectinload(Salon.staff), selectinload(Salon.menu_services)).all()
     res = []
     for s in salons:
+        if is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about):
+            continue
         data = format_salon(s, user_lat=lat if has_coords else None, user_lng=lng if has_coords else None)
         if audience:
             aud = audience.strip().lower()

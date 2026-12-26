@@ -13,7 +13,8 @@ from backend.app.api.deps import require_admin
 from backend.app.models.user import User, UserRole, Notification
 from backend.app.models.catalog import Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
 from backend.app.models.booking import Booking, BookingStatus
-from backend.app.models.order import Order, OrderStatus
+from backend.app.models.order import Order, OrderStatus, OrderItem
+from backend.app.models.commerce import SellerListing
 from backend.app.models.admin import AdminAuditLog
 from backend.app.schemas.user import UserResponse
 from backend.app.schemas.admin import (
@@ -49,6 +50,65 @@ def update_catalog_audience(kind: Literal["service", "salon", "product", "profes
     db.commit()
     cache_service.invalidate_catalog()
     return {"id": item_id, "audience": row.audience}
+
+
+@router.delete("/catalog/{kind}/{item_id}")
+def delete_catalog_item(
+    kind: Literal["service", "salon", "product", "professional"],
+    item_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    model = {"service": Service, "salon": Salon, "product": Product, "professional": ProfessionalProfile}[kind]
+    if kind == "professional" and not item_id.isdigit():
+        raise HTTPException(status_code=404, detail="Listing not found")
+    pk = int(item_id) if kind == "professional" else item_id
+    row = db.query(model).filter(model.id == pk).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Listing not found")
+
+    action_taken = "deactivated"
+    if kind == "product":
+        row.is_active = False
+        for listing in db.query(SellerListing).filter(SellerListing.product_id == row.id).all():
+            listing.is_active = False
+        has_refs = db.query(OrderItem.id).filter(OrderItem.product_id == row.id).first() is not None
+        if not has_refs:
+            db.delete(row)
+            action_taken = "deleted"
+    elif kind == "service":
+        row.is_active = False
+        has_refs = db.query(Booking.id).filter(Booking.service_id == row.id).first() is not None
+        if not has_refs:
+            db.delete(row)
+            action_taken = "deleted"
+    elif kind == "professional":
+        row.is_verified = False
+        action_taken = "unverified"
+    elif kind == "salon":
+        has_refs = db.query(Booking.id).filter(Booking.salon_id == row.id).first() is not None
+        if has_refs:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Salon has existing bookings and cannot be hard-deleted.",
+            )
+        db.delete(row)
+        action_taken = "deleted"
+
+    log_admin_action(
+        db=db,
+        admin_id=admin.id,
+        action="catalog_item_removed",
+        target_type=kind,
+        target_id=str(item_id),
+        details={"action": action_taken},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    cache_service.invalidate_catalog()
+    return {"id": str(item_id), "kind": kind, "status": action_taken}
 
 
 @router.get("/stats", response_model=AdminStatsEnhancedResponse)

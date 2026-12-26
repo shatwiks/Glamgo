@@ -53,6 +53,18 @@ async def lifespan(app: FastAPI):
         added_cols = ensure_phase13_schema_columns(engine)
         if added_cols:
             logger.info("Applied Phase 13 additive schema columns: %s", ", ".join(added_cols))
+        from backend.app.core.database import SessionLocal
+        from backend.app.services.catalog_hygiene import purge_known_test_catalog_entries
+        hygiene_db = SessionLocal()
+        try:
+            purged = purge_known_test_catalog_entries(hygiene_db)
+            if any(purged.values()):
+                logger.info("Purged known test catalog entries on startup: %s", purged)
+        except Exception as hygiene_err:
+            hygiene_db.rollback()
+            logger.warning("Startup catalog hygiene skipped due to error: %s", hygiene_err)
+        finally:
+            hygiene_db.close()
     except Exception as e:
         logger.error("Database connection failed on startup: %s", e)
 

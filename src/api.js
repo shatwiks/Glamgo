@@ -15,7 +15,58 @@ function resolveApiBase() {
 }
 
 const API_BASE = resolveApiBase();
-const DEFAULT_API_TIMEOUT_MS = 45000;
+const HEALTH_LIVE_URL = API_BASE.replace(/\/api\/v1\/?$/, '') + '/health/live';
+const DEFAULT_API_TIMEOUT_MS = 65000;
+const WARM_WINDOW_MS = 10 * 60 * 1000;
+const COLD_RETRY_DELAY_MS = 3500;
+
+let lastWarmAt = 0;
+let wakePromise = null;
+
+function isBackendRecentlyWarm() {
+  return lastWarmAt > 0 && Date.now() - lastWarmAt < WARM_WINDOW_MS;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function ensureBackendAwake(maxWaitMs = 60000) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (isBackendRecentlyWarm()) return true;
+  if (wakePromise) return wakePromise;
+
+  wakePromise = (async () => {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetchWithTimeout(
+          HEALTH_LIVE_URL,
+          { method: 'GET', headers: { Accept: 'application/json' } },
+          15000
+        );
+        if (res.ok) {
+          lastWarmAt = Date.now();
+          return true;
+        }
+        if (res.status === 429 || res.status >= 502) {
+          await delay(COLD_RETRY_DELAY_MS);
+          continue;
+        }
+        return false;
+      } catch (err) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+        if (Date.now() + COLD_RETRY_DELAY_MS >= deadline) return false;
+        await delay(COLD_RETRY_DELAY_MS);
+      }
+    }
+    return false;
+  })().finally(() => {
+    wakePromise = null;
+  });
+
+  return wakePromise;
+}
 
 export const tokenStorage = {
   get: () => secureTokenStorage.get(),
@@ -76,9 +127,20 @@ export async function apiRequest(endpoint, options = {}) {
   }
 
   const url = `${API_BASE}${endpoint}`;
-  const { timeoutMs, ...fetchOptions } = options;
+  const { timeoutMs, _coldRetried, ...fetchOptions } = options;
+  const method = String(fetchOptions.method || 'GET').toUpperCase();
   try {
     const res = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
+
+    // Polite single retry for idempotent GETs hitting Render cold-start 429/5xx interstitials
+    if (
+      method === 'GET' &&
+      !_coldRetried &&
+      (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
+      await delay(COLD_RETRY_DELAY_MS);
+      return await apiRequest(endpoint, { ...options, _coldRetried: true, headers });
+    }
 
     // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (never on /auth/ or /payments/ gateway errors)
     if (res.status === 401 && !options._retry && !endpoint.startsWith('/auth/') && !endpoint.startsWith('/payments/')) {
@@ -111,9 +173,13 @@ export async function apiRequest(endpoint, options = {}) {
     }
 
     if (!res.ok) {
-      let errMsg = res.status >= 502
-        ? 'Backend server unavailable right now. Please try again.'
-        : `Request failed (HTTP ${res.status})`;
+      const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+      if (ct.includes('text/html') || res.status === 429 || res.status >= 502) {
+        const wakeErr = new Error('GlamGo servers are waking up. Please try again in a moment.');
+        wakeErr.isNetworkError = true;
+        throw wakeErr;
+      }
+      let errMsg = `Request failed (HTTP ${res.status})`;
       try {
         const errData = await res.json();
         // MIN-04: Robust FastAPI 422 validation error parsing
@@ -127,7 +193,24 @@ export async function apiRequest(endpoint, options = {}) {
       } catch {}
       throw new Error(errMsg);
     }
-    return await res.json();
+
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      const htmlErr = new Error('GlamGo servers are waking up. Please try again in a moment.');
+      htmlErr.isNetworkError = true;
+      throw htmlErr;
+    }
+
+    const text = await res.text();
+    const trimmed = text.trimStart();
+    if (trimmed.startsWith('<')) {
+      const htmlErr = new Error('GlamGo servers are waking up. Please try again in a moment.');
+      htmlErr.isNetworkError = true;
+      throw htmlErr;
+    }
+
+    lastWarmAt = Date.now();
+    return text ? JSON.parse(text) : null;
   } catch (err) {
     console.warn(`[GlamGo API] ${endpoint} failed:`, err.message);
     throw err;

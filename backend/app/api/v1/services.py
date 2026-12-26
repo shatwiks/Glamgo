@@ -5,6 +5,7 @@ from backend.app.core.database import get_db
 from backend.app.models.catalog import Service
 from backend.app.schemas.catalog import ServiceResponse, ServiceCreate
 from backend.app.services.cache_service import cache_service
+from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 from backend.app.api.deps import require_partner
 
 router = APIRouter()
@@ -18,7 +19,7 @@ def get_services(
     city: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    cache_key = f"glamgo:catalog:services:v2:{category}:{query}:{audience}:{city}"
+    cache_key = f"glamgo:catalog:services:v3:{category}:{query}:{audience}:{city}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -44,7 +45,11 @@ def get_services(
     if city and city.strip():
         q = q.filter(Service.service_cities.ilike(f"%{city.strip()}%"))
 
-    result = [ServiceResponse.model_validate(s).model_dump() for s in q.all()]
+    result = [
+        ServiceResponse.model_validate(s).model_dump()
+        for s in q.all()
+        if not is_known_test_catalog_entry(kind="service", item_id=s.id, name=s.name)
+    ]
     cache_service.set(cache_key, result, ttl=300)
     return result
 

@@ -65,8 +65,9 @@ def catalog_services(
     from backend.app.models.catalog import Service
     from sqlalchemy.orm import selectinload
     from backend.app.services.cache_service import cache_service
+    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 
-    cache_key = f"glamgo:catalog:services:v4:{category}:{query}:{city}:{audience}"
+    cache_key = f"glamgo:catalog:services:v5:{category}:{query}:{city}:{audience}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -90,7 +91,11 @@ def catalog_services(
         elif aud not in ("all", "*"):
             q = q.filter(Service.audience == aud)
 
-    items = [ServiceResponse.model_validate(s).model_dump() for s in q.all()]
+    items = [
+        ServiceResponse.model_validate(s).model_dump()
+        for s in q.all()
+        if not is_known_test_catalog_entry(kind="service", item_id=s.id, name=s.name)
+    ]
     if city and city.strip():
         city_lower = city.strip().lower()
         items = [
@@ -110,8 +115,9 @@ def catalog_professionals(
 ):
     from backend.app.models.catalog import ProfessionalProfile
     from backend.app.services.cache_service import cache_service
+    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 
-    cache_key = f"glamgo:catalog:professionals:v3:{specialty}:{city}:{audience}"
+    cache_key = f"glamgo:catalog:professionals:v4:{specialty}:{city}:{audience}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -132,7 +138,11 @@ def catalog_professionals(
         elif aud not in ("all", "*"):
             q = q.filter(ProfessionalProfile.audience == aud)
 
-    items = [ProfessionalResponse.model_validate(p).model_dump() for p in q.all()]
+    items = [
+        ProfessionalResponse.model_validate(p).model_dump()
+        for p in q.all()
+        if not is_known_test_catalog_entry(kind="professional", item_id=p.id, name=p.name)
+    ]
     cache_service.set(cache_key, items, ttl=300)
     return items
 

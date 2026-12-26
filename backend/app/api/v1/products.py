@@ -7,6 +7,7 @@ from backend.app.schemas.catalog import ProductResponse, ProductCreate
 from backend.app.schemas.commerce import ProductOffersResponse
 from backend.app.services.commerce_service import CommerceService
 from backend.app.services.cache_service import cache_service
+from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 from backend.app.api.deps import require_seller
 
 router = APIRouter()
@@ -70,7 +71,7 @@ def get_products(
     audience: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    cache_key = f"glamgo:catalog:products:v3:{category}:{sort}:{tag}:{query}:{audience}"
+    cache_key = f"glamgo:catalog:products:v4:{category}:{sort}:{tag}:{query}:{audience}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -110,7 +111,11 @@ def get_products(
         q = q.order_by(Product.reviews.desc())
 
     products = q.options(selectinload(Product.variants), selectinload(Product.seller_listings)).all()
-    result = [format_product(p) for p in products]
+    result = [
+        format_product(p)
+        for p in products
+        if not is_known_test_catalog_entry(kind="product", item_id=p.id, name=p.name, brand=p.brand)
+    ]
     cache_service.set(cache_key, result, ttl=300)
     return result
 

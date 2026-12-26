@@ -4,6 +4,28 @@
 
 ---
 
+## Prompt Entry — `2026-12-26`: Backend Catalog Hygiene, Admin DELETE Endpoint & Web Cold-Start Wake-Up Resilience
+
+**Objective & Timestamp:** Sync the backend catalog cleanup and cold-start resilience improvements directly into the shared FastAPI backend (`Render` + `Neon PostgreSQL`) and Web frontend (`Vercel`) in `branch-release-54ba3db` (`2026-12-26T09:28+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.
+
+### Created / Modified Files
+- `backend/app/services/catalog_hygiene.py` *(new)*:
+  - Added exact constants for the 8 known test/junk catalog entries (`b1795616802711`, `b1795344489468`, `sal-4cf193`, `sal-633f7d`, `sal-a074bf`, professionals `4`, `204`, `205`).
+  - Added `is_known_test_catalog_entry()` (matching exact IDs and junk signatures without breaking normal pytest fixtures) and safe, idempotent `purge_known_test_catalog_entries(db)` (deactivating products & seller listings and deleting when unreferenced by `OrderItem`, deleting unreferenced test salons, un-verifying test professionals while preserving User/Booking FKs, and invalidating catalog cache).
+- `backend/app/main.py`: Invoked `purge_known_test_catalog_entries(hygiene_db)` safely inside `lifespan` startup right after `ensure_phase13_schema_columns(engine)`.
+- `backend/app/api/v1/products.py`, `backend/app/api/v1/salons.py`, `backend/app/api/v1/professionals.py`, `backend/app/api/v1/services.py`: Filtered out known test entries via `is_known_test_catalog_entry()` and bumped Redis cache keys (`products:v4`, `salons:v5`, `professionals:v3`, `services:v3`).
+- `backend/app/api/v1/api.py`: Also applied `is_known_test_catalog_entry()` and cache-key bumps (`services:v5`, `professionals:v4`) to `catalog_router`'s inline `/catalog/services` and `/catalog/professionals` handlers so all alias routes stay clean.
+- `backend/app/api/v1/admin.py`: Added `DELETE /api/v1/admin/catalog/{kind}/{item_id}` (admin-only, audit-logged via `log_admin_action`, invalidates catalog cache) with safe deactivation/hard-delete rules and `409 Conflict` for salons with existing bookings.
+- `src/api.js`: Raised `DEFAULT_API_TIMEOUT_MS` to `65000ms`, added single-flight `ensureBackendAwake()` hitting `/health/live` with a 10-minute warm window, added polite single GET retry after `3500ms` on `429`/`502`/`503`/`504`, added HTML interstitial detection returning a friendly wake-up error, and tracked `lastWarmAt` on successful API responses.
+- `backend/tests/test_catalog_hygiene.py` *(new)*: Added pytest coverage for `is_known_test_catalog_entry`, idempotent `purge_known_test_catalog_entries`, public catalog filtering (including `/catalog/professionals`), and admin `DELETE /api/v1/admin/catalog/{kind}/{item_id}` auth/behavior.
+
+### Verification Results
+- **Backend Test Suite:** `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests -q` — **41 passed, 0 failed** (`22.51s`, `PYTEST_EXIT=0`).
+- **Web Production Build:** `npm run build` — **succeeded** (`4.12s`, `dist/assets/index-D38PmkY6.js`, `BUILD_EXIT=0`).
+- **Git Policy:** Kept local on `release/54ba3db` (no commit or push performed).
+
+---
+
 ## Prompt Entry — `2026-12-24`: Full Desktop Web & Mobile App Parity for All 12 Fixes
 
 **Objective & Timestamp:** Ensure all 12 fixes work seamlessly across both **Desktop Web (`1280×800`)**, **Mobile Web**, and the **Capacitor Android App** (`2026-12-24T03:59+05:30`). Changes kept local on `release/54ba3db` until explicit push approval.

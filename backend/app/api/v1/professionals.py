@@ -5,6 +5,7 @@ from backend.app.core.database import get_db
 from backend.app.models.catalog import ProfessionalProfile, Availability
 from backend.app.schemas.catalog import ProfessionalResponse
 from backend.app.services.cache_service import cache_service
+from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 
 router = APIRouter()
 
@@ -16,7 +17,7 @@ def get_professionals(
     audience: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    cache_key = f"glamgo:catalog:professionals:v2:{specialty}:{city}:{audience}"
+    cache_key = f"glamgo:catalog:professionals:v3:{specialty}:{city}:{audience}"
     cached = cache_service.get(cache_key)
     if cached is not None:
         return cached
@@ -36,7 +37,11 @@ def get_professionals(
             q = q.filter(ProfessionalProfile.audience == "unisex")
         elif aud not in ("all", "*"):
             q = q.filter(ProfessionalProfile.audience == aud)
-    result = [ProfessionalResponse.model_validate(p).model_dump() for p in q.all()]
+    result = [
+        ProfessionalResponse.model_validate(p).model_dump()
+        for p in q.all()
+        if not is_known_test_catalog_entry(kind="professional", item_id=p.id, name=p.name)
+    ]
     cache_service.set(cache_key, result, ttl=300)
     return result
 
