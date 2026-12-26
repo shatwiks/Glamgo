@@ -4,6 +4,22 @@
 
 ---
 
+## Prompt Entry — `2026-12-26`: Guest Push Token Support & Admin Broadcast Push Notifications
+
+**Objective & Timestamp:** Allow both signed-in and guest devices to register Expo Push tokens and add admin-only broadcast notification & device-stats APIs (`2026-12-26T12:04+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.
+
+### Modified Files
+- `backend/app/models/telemetry.py` & `backend/app/core/database.py`: Made `device_push_tokens.user_id` nullable so guest app installs can receive general broadcasts (added idempotent PostgreSQL `ALTER TABLE ... DROP NOT NULL`).
+- `backend/app/api/v1/users.py`: Updated `POST /users/push-tokens` to support optional auth (guest or signed-in), validate Expo token format (`ExponentPushToken[` / `ExpoPushToken[`), and rate-limit at `30 req / min`.
+- `backend/app/services/push_service.py`: Added `PushService.send_tokens_sync()` to send Expo Push notifications in chunks of 100 with delivery counters and automatic deactivation of `DeviceNotRegistered` tokens.
+- `backend/app/api/v1/admin.py`: Added `GET /admin/notifications/stats` and `POST /admin/notifications/broadcast` (targets `all`, `customers`, `partners`, or `email`, creates in-app `Notification` rows, logs `BROADCAST_NOTIFICATION` audit entry, and dispatches FCM/Expo push).
+- `backend/tests/test_scaling_and_telemetry.py`: Added `test_guest_push_token_and_admin_broadcast`.
+
+### Verification Results
+- `D:\PROJECTS\Glamgo 4\.venv\Scripts\python.exe -m pytest backend/tests -q` — **47 passed, 0 failed** (`38.39s`, `PYTEST_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2026-12-26`: Zero-Cost (₹0) Scaling, Keep-Alive Cron, DB Indexes, Upload ETag Caching, Expo Push & Telemetry
 
 **Objective & Timestamp:** Implement all zero-cost scaling, resilience, push notification, and diagnostics upgrades across the shared FastAPI backend (`Render` + `Neon PostgreSQL`), GitHub Actions, and Web frontend (`Vercel`) in `branch-release-54ba3db` (`2026-12-26T09:58+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` until explicit push approval.

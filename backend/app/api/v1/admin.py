@@ -3,7 +3,7 @@ import re
 import secrets
 from datetime import datetime, timezone
 from typing import List, Optional, Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
@@ -16,6 +16,8 @@ from backend.app.models.booking import Booking, BookingStatus
 from backend.app.models.order import Order, OrderStatus, OrderItem
 from backend.app.models.commerce import SellerListing
 from backend.app.models.admin import AdminAuditLog
+from backend.app.models.telemetry import DevicePushToken
+from backend.app.services.push_service import PushService
 from backend.app.schemas.user import UserResponse
 from backend.app.schemas.admin import (
     AdminStatsEnhancedResponse,
@@ -741,3 +743,138 @@ def get_admin_orders(
         }
         for o in orders
     ]
+
+
+class AdminBroadcastRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    body: str = Field(..., min_length=1, max_length=400)
+    target: Literal["all", "customers", "partners", "email"] = "all"
+    target_email: Optional[str] = None
+    type: str = Field(default="system", max_length=32)
+
+
+@router.get("/notifications/stats")
+def get_push_notification_stats(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    registered_devices = (
+        db.query(func.count(DevicePushToken.id))
+        .filter(DevicePushToken.is_active == True)
+        .scalar()
+        or 0
+    )
+    signed_in_devices = (
+        db.query(func.count(DevicePushToken.id))
+        .filter(DevicePushToken.is_active == True, DevicePushToken.user_id.isnot(None))
+        .scalar()
+        or 0
+    )
+    guest_devices = (
+        db.query(func.count(DevicePushToken.id))
+        .filter(DevicePushToken.is_active == True, DevicePushToken.user_id.is_(None))
+        .scalar()
+        or 0
+    )
+    active_users = (
+        db.query(func.count(User.id))
+        .filter(User.is_active == True)
+        .scalar()
+        or 0
+    )
+    return {
+        "registered_devices": int(registered_devices),
+        "signed_in_devices": int(signed_in_devices),
+        "guest_devices": int(guest_devices),
+        "active_users": int(active_users),
+    }
+
+
+@router.post("/notifications/broadcast")
+def broadcast_notification(
+    payload: AdminBroadcastRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    title = payload.title.strip()
+    body = payload.body.strip()
+    notif_type = (payload.type or "system").strip()[:32]
+
+    user_q = db.query(User).filter(User.is_active == True)
+    if payload.target == "customers":
+        user_q = user_q.filter(User.role == UserRole.CUSTOMER)
+    elif payload.target == "partners":
+        user_q = user_q.filter(
+            User.role.in_([UserRole.PROFESSIONAL, UserRole.SALON_OWNER, UserRole.SELLER])
+        )
+    elif payload.target == "email":
+        email_clean = (payload.target_email or "").strip().lower()
+        if not email_clean or "@" not in email_clean:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter a valid recipient email address.",
+            )
+        user_q = user_q.filter(func.lower(User.email) == email_clean)
+
+    users = user_q.all()
+    if payload.target == "email" and not users:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No active user found with email '{payload.target_email}'.",
+        )
+
+    for u in users:
+        db.add(
+            Notification(
+                user_id=u.id,
+                type=notif_type,
+                text=f"{title}: {body}",
+                is_read=False,
+            )
+        )
+
+    if payload.target == "all":
+        token_rows = (
+            db.query(DevicePushToken.token)
+            .filter(DevicePushToken.is_active == True)
+            .all()
+        )
+    else:
+        user_ids = [u.id for u in users]
+        token_rows = (
+            db.query(DevicePushToken.token)
+            .filter(
+                DevicePushToken.is_active == True,
+                DevicePushToken.user_id.in_(user_ids),
+            )
+            .all()
+            if user_ids
+            else []
+        )
+    tokens = [str(r[0]).strip() for r in token_rows if r and r[0]]
+
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="BROADCAST_NOTIFICATION",
+        target_type="notification",
+        target_id=payload.target,
+        details={"title": title[:60], "users": len(users), "devices": len(tokens)},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+
+    push_res = PushService.send_tokens_sync(
+        tokens=tokens,
+        title=title,
+        body=body,
+        data={"type": notif_type, "broadcast": True},
+    )
+    return {
+        "users_notified": len(users),
+        "devices_targeted": push_res["attempted"],
+        "push_accepted": push_res["accepted"],
+        "push_failed": push_res["failed"],
+    }

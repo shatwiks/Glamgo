@@ -181,3 +181,70 @@ def test_telemetry_sanitization_and_admin_summary():
     matching_err = [e for e in body["recent_errors"] if e["event_name"] == "RenderErrorTest"]
     assert matching_err
     assert "access_token" not in (matching_err[0]["metadata"] or {})
+
+
+def test_guest_push_token_and_admin_broadcast():
+    ensure_phase13_schema_columns(engine)
+    if engine.dialect.name.lower() == "sqlite":
+        cols = inspect(engine).get_columns("device_push_tokens")
+        uid_col = next((c for c in cols if c["name"] == "user_id"), None)
+        if uid_col and not uid_col.get("nullable", True):
+            from sqlalchemy import text
+            with engine.begin() as conn:
+                conn.execute(text("DROP TABLE IF EXISTS device_push_tokens"))
+            ensure_phase13_schema_columns(engine)
+    client = TestClient(app)
+    db = SessionLocal()
+    try:
+        cust = _ensure_user(db, "broadcast_cust@glamgo.test", UserRole.CUSTOMER, "Broadcast Cust")
+        admin = _ensure_user(db, "broadcast_admin@glamgo.test", UserRole.ADMIN, "Broadcast Admin")
+        cust_headers = _make_auth_header(cust)
+        admin_headers = _make_auth_header(admin)
+    finally:
+        db.close()
+
+    guest_tok = "ExponentPushToken[guest_device_01]"
+    reg_guest = client.post(
+        "/api/v1/users/push-tokens",
+        json={"token": guest_tok, "platform": "android", "device_name": "Guest Phone"},
+    )
+    assert reg_guest.status_code == 200
+    assert reg_guest.json()["registered"] is True
+    assert reg_guest.json()["guest"] is True
+
+    bad_tok = client.post(
+        "/api/v1/users/push-tokens",
+        json={"token": "not-an-expo-token", "platform": "android"},
+    )
+    assert bad_tok.status_code == 400
+
+    assert client.get("/api/v1/admin/notifications/stats", headers=cust_headers).status_code == 403
+    assert client.post(
+        "/api/v1/admin/notifications/broadcast",
+        json={"title": "Hi", "body": "Blocked", "target": "all"},
+        headers=cust_headers,
+    ).status_code == 403
+
+    stats = client.get("/api/v1/admin/notifications/stats", headers=admin_headers)
+    assert stats.status_code == 200
+    assert stats.json()["guest_devices"] >= 1
+    assert stats.json()["registered_devices"] >= 1
+
+    bcast = client.post(
+        "/api/v1/admin/notifications/broadcast",
+        json={
+            "title": "Festive Glow Offer",
+            "body": "Use GLAM10 for 10% off today!",
+            "target": "all",
+        },
+        headers=admin_headers,
+    )
+    assert bcast.status_code == 200
+    payload = bcast.json()
+    assert payload["users_notified"] >= 1
+    assert payload["devices_targeted"] >= 1
+    assert payload["push_accepted"] >= 1
+
+    inbox = client.get("/api/v1/users/notifications", headers=cust_headers)
+    assert inbox.status_code == 200
+    assert any("Festive Glow Offer" in (n.get("text") or "") for n in inbox.json())

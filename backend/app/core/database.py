@@ -99,7 +99,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
             f"""
             CREATE TABLE IF NOT EXISTS device_push_tokens (
                 id {id_pk_type},
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
                 token VARCHAR(255) NOT NULL UNIQUE,
                 platform VARCHAR(32) NOT NULL DEFAULT 'android',
                 device_name VARCHAR(120),
@@ -139,6 +139,8 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
         f"UPDATE {t} SET audience = 'unisex' WHERE audience IS NULL OR audience = '' OR audience = 'unspecified'"
         for t in audience_tables
     ]
+    if dialect_name == "postgresql" and "device_push_tokens" in existing_tables:
+        normalize_stmts.append("ALTER TABLE device_push_tokens ALTER COLUMN user_id DROP NOT NULL")
 
     if not pending and not normalize_stmts and not create_table_stmts:
         return []

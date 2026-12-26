@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.rate_limit import RateLimiter
-from backend.app.api.deps import get_current_user
+from backend.app.api.deps import get_current_user, get_optional_current_user
 from backend.app.models.user import User, Address, Notification
 from backend.app.models.telemetry import DevicePushToken
 from backend.app.schemas.user import (
@@ -17,6 +17,7 @@ from backend.app.schemas.user import (
 
 router = APIRouter()
 rewards_limiter = RateLimiter(requests=10, window_seconds=60, prefix="rewards")
+push_token_limiter = RateLimiter(requests=30, window_seconds=60, prefix="push_tokens")
 
 GIFT_CARDS_CATALOG = {
     "GLAM500": {"code": "GLAM500", "title": "The Signature Gift Card", "amount": 500.0},
@@ -183,19 +184,20 @@ def mark_notification_read(
     return {"id": notif.id, "is_read": True}
 
 
-@router.post("/push-tokens")
+@router.post("/push-tokens", dependencies=[Depends(push_token_limiter)])
 def register_push_token(
     payload: PushTokenRegisterRequest,
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     token_clean = payload.token.strip()
-    if not token_clean:
-        raise HTTPException(status_code=400, detail="Push token cannot be empty.")
+    if not token_clean or not token_clean.startswith(("ExponentPushToken[", "ExpoPushToken[")):
+        raise HTTPException(status_code=400, detail="Valid Expo push token is required.")
     existing = db.query(DevicePushToken).filter(DevicePushToken.token == token_clean).first()
     now_utc = datetime.now(timezone.utc)
     if existing:
-        existing.user_id = user.id
+        if user is not None:
+            existing.user_id = user.id
         existing.platform = (payload.platform or "android").strip()[:32]
         existing.device_name = payload.device_name.strip()[:120] if payload.device_name else existing.device_name
         existing.is_active = True
@@ -203,7 +205,7 @@ def register_push_token(
     else:
         db.add(
             DevicePushToken(
-                user_id=user.id,
+                user_id=user.id if user is not None else None,
                 token=token_clean,
                 platform=(payload.platform or "android").strip()[:32],
                 device_name=payload.device_name.strip()[:120] if payload.device_name else None,
@@ -213,7 +215,7 @@ def register_push_token(
             )
         )
     db.commit()
-    return {"registered": True, "token": token_clean}
+    return {"registered": True, "token": token_clean, "guest": user is None}
 
 
 @router.delete("/push-tokens")
