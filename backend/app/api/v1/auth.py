@@ -1,11 +1,15 @@
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -15,7 +19,7 @@ from backend.app.core.security import (
     verify_password, hash_password, create_access_token, create_refresh_token, decode_token
 )
 from backend.app.core.config import settings
-from backend.app.models.user import User, UserRole, Address, Notification
+from backend.app.models.user import User, UserRole, Address, Notification, WhatsAppLoginChallenge
 from backend.app.schemas.auth import UserRegister, UserLogin, Token, RefreshTokenRequest
 from backend.app.schemas.user import UserResponse
 from backend.app.api.deps import get_current_user
@@ -427,6 +431,7 @@ def verify_mobile_otp(payload: MobileOtpVerify, db: Session = Depends(get_db)):
     )
 
 
+
 @router.post("/otp/email/request", dependencies=[Depends(otp_request_limiter)])
 def request_email_otp(payload: EmailOtpRequest, db: Session = Depends(get_db)):
     """
@@ -538,3 +543,272 @@ def verify_email_otp(payload: EmailOtpVerify, db: Session = Depends(get_db)):
         email=user.email,
         phone=user.phone,
     )
+
+
+# ---------------------------------------------------------------------------
+# ₹0 1-Tap WhatsApp Login (Meta WhatsApp Cloud API Inbound Webhook)
+# ---------------------------------------------------------------------------
+
+_WA_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_WA_CODE_RE = re.compile(r"\b(GLAM-[A-Z0-9]{6})\b")
+
+
+def _wa_login_digits() -> str:
+    return re.sub(r"\D", "", str(getattr(settings, "WHATSAPP_LOGIN_NUMBER", "") or ""))
+
+
+def _wa_login_enabled() -> bool:
+    return len(_wa_login_digits()) >= 10 and bool(str(getattr(settings, "WHATSAPP_VERIFY_TOKEN", "") or "").strip())
+
+
+def _generate_wa_code() -> str:
+    return "GLAM-" + "".join(secrets.choice(_WA_CODE_ALPHABET) for _ in range(6))
+
+
+def _send_optional_wa_reply(to_phone: str, text: str) -> None:
+    access_token = str(getattr(settings, "WHATSAPP_ACCESS_TOKEN", "") or "").strip()
+    phone_number_id = str(getattr(settings, "WHATSAPP_PHONE_NUMBER_ID", "") or "").strip()
+    if not access_token or not phone_number_id:
+        return
+    try:
+        url = f"https://graph.facebook.com/v21.0/{phone_number_id}/messages"
+        payload = json.dumps({
+            "messaging_product": "whatsapp",
+            "to": re.sub(r"\D", "", to_phone),
+            "type": "text",
+            "text": {"body": text},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3):
+            pass
+    except Exception:
+        pass
+
+
+def _verify_meta_signature(raw_body: bytes, sig_header: Optional[str]) -> bool:
+    secret = str(getattr(settings, "WHATSAPP_APP_SECRET", "") or "").strip()
+    is_prod = str(getattr(settings, "ENVIRONMENT", "") or "").lower() == "production"
+    if not secret:
+        return not is_prod
+    if not sig_header or not sig_header.startswith("sha256="):
+        return False
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig_header.strip())
+
+
+@router.get("/whatsapp/config")
+def get_whatsapp_login_config():
+    enabled = _wa_login_enabled()
+    return {
+        "enabled": enabled,
+        "display_number": f"+{_wa_login_digits()}" if enabled else "",
+    }
+
+
+@router.post("/whatsapp/start", dependencies=[Depends(otp_request_limiter)])
+def start_whatsapp_login(db: Session = Depends(get_db)):
+    if not _wa_login_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WhatsApp login is currently being activated. Please use Email OTP or Password for now.",
+        )
+
+    now = _utc_now_naive()
+    # Opportunistically clean up expired challenges older than 1 hour
+    cutoff = now - timedelta(hours=1)
+    try:
+        db.query(WhatsAppLoginChallenge).filter(WhatsAppLoginChallenge.expires_at < cutoff).delete(synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    session_id = secrets.token_urlsafe(24)
+    code = _generate_wa_code()
+    for _ in range(5):
+        if not db.query(WhatsAppLoginChallenge).filter(WhatsAppLoginChallenge.code == code).first():
+            break
+        code = _generate_wa_code()
+
+    challenge = WhatsAppLoginChallenge(
+        session_id=session_id,
+        code=code,
+        status="pending",
+        expires_at=now + timedelta(minutes=5),
+        created_at=now,
+    )
+    db.add(challenge)
+    db.commit()
+
+    prefill = f"Verify my GlamGo login: {code}"
+    wa_url = f"https://wa.me/{_wa_login_digits()}?text={urllib.parse.quote(prefill)}"
+    return {
+        "session_id": session_id,
+        "code": code,
+        "wa_url": wa_url,
+        "expires_in": 300,
+    }
+
+
+@router.get("/whatsapp/webhook")
+def verify_whatsapp_webhook(
+    hub_mode: Optional[str] = Query(None, alias="hub.mode"),
+    hub_verify_token: Optional[str] = Query(None, alias="hub.verify_token"),
+    hub_challenge: Optional[str] = Query(None, alias="hub.challenge"),
+):
+    expected = str(getattr(settings, "WHATSAPP_VERIFY_TOKEN", "") or "").strip()
+    if expected and hub_mode == "subscribe" and hmac.compare_digest(hub_verify_token or "", expected):
+        return PlainTextResponse(content=str(hub_challenge or ""), status_code=200)
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Webhook verification failed.")
+
+
+@router.post("/whatsapp/webhook")
+async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_db)):
+    raw_body = await request.body()
+    if not _verify_meta_signature(raw_body, request.headers.get("X-Hub-Signature-256")):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid webhook signature.")
+
+    try:
+        data = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        return {"status": "ok"}
+
+    if not isinstance(data, dict):
+        return {"status": "ok"}
+
+    for entry in data.get("entry") or []:
+        if not isinstance(entry, dict):
+            continue
+        for change in entry.get("changes") or []:
+            if not isinstance(change, dict):
+                continue
+            value = change.get("value") or {}
+            if not isinstance(value, dict):
+                continue
+
+            contact_names = {}
+            for c in value.get("contacts") or []:
+                if isinstance(c, dict):
+                    wa_id = str(c.get("wa_id") or "").strip()
+                    profile_name = str((c.get("profile") or {}).get("name") or "").strip()
+                    if wa_id and profile_name:
+                        contact_names[wa_id] = profile_name
+
+            for msg in value.get("messages") or []:
+                if not isinstance(msg, dict) or msg.get("type") != "text":
+                    continue
+                from_phone = str(msg.get("from") or "").strip()
+                body_text = str((msg.get("text") or {}).get("body") or "")
+                m = _WA_CODE_RE.search(body_text.upper())
+                if not m:
+                    continue
+                matched_code = m.group(1)
+
+                ch = (
+                    db.query(WhatsAppLoginChallenge)
+                    .filter(
+                        WhatsAppLoginChallenge.code == matched_code,
+                        WhatsAppLoginChallenge.status == "pending",
+                    )
+                    .first()
+                )
+                if not ch or _is_expired(ch.expires_at):
+                    continue
+
+                norm_phone = _normalize_phone_digits(from_phone)
+                if len(norm_phone) < 7:
+                    continue
+
+                last4 = norm_phone[-4:]
+                active_users = (
+                    db.query(User)
+                    .filter(
+                        User.is_active == True,
+                        User.phone.isnot(None),
+                        User.phone.ilike(f"%{last4}%"),
+                    )
+                    .all()
+                )
+                matches = [u for u in active_users if _normalize_phone_digits(u.phone or "") == norm_phone]
+
+                if len(matches) > 1:
+                    continue
+                if matches:
+                    user = matches[0]
+                    if user.role == UserRole.ADMIN:
+                        # Administrator accounts cannot sign in via WhatsApp
+                        continue
+                else:
+                    default_email = f"wa_{norm_phone}@glamgo.in"
+                    if db.query(User).filter(func.lower(User.email) == default_email).first():
+                        default_email = f"wa_{norm_phone}_{secrets.token_hex(3)}@glamgo.in"
+                    display_phone = f"+{from_phone}" if from_phone and not from_phone.startswith("+") else from_phone
+                    user = User(
+                        email=default_email,
+                        full_name=contact_names.get(from_phone) or f"Customer {norm_phone[-4:]}",
+                        phone=display_phone,
+                        hashed_password=hash_password(secrets.token_urlsafe(16)),
+                        role=UserRole.CUSTOMER,
+                        is_active=True,
+                    )
+                    db.add(user)
+                    db.commit()
+                    db.refresh(user)
+
+                ch.status = "verified"
+                ch.verified_user_id = user.id
+                ch.verified_phone = from_phone
+                ch.verified_at = _utc_now_naive()
+                db.commit()
+
+                _send_optional_wa_reply(from_phone, "✅ Verified! Return to GlamGo — you're signed in.")
+
+    return {"status": "ok"}
+
+
+@router.get("/whatsapp/status/{session_id}")
+def get_whatsapp_login_status(session_id: str, db: Session = Depends(get_db)):
+    ch = (
+        db.query(WhatsAppLoginChallenge)
+        .filter(WhatsAppLoginChallenge.session_id == session_id)
+        .first()
+    )
+    if not ch or ch.status == "consumed" or _is_expired(ch.expires_at):
+        return {"status": "expired"}
+
+    if ch.status == "pending":
+        exp_naive = ch.expires_at.replace(tzinfo=None) if ch.expires_at.tzinfo else ch.expires_at
+        remaining = max(0, int((exp_naive - _utc_now_naive()).total_seconds()))
+        return {"status": "pending", "expires_in": remaining}
+
+    if ch.status == "verified" and ch.verified_user_id:
+        user = db.query(User).filter(User.id == ch.verified_user_id, User.is_active == True).first()
+        if not user or user.role == UserRole.ADMIN:
+            ch.status = "consumed"
+            db.commit()
+            return {"status": "expired"}
+
+        ch.status = "consumed"
+        db.commit()
+
+        access_token = create_access_token(subject=user.id, role=user.role.value)
+        refresh_token = create_refresh_token(subject=user.id, role=user.role.value)
+        token_data = Token(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            role=user.role.value,
+            user_id=user.id,
+            name=user.full_name,
+            email=user.email,
+            phone=user.phone,
+        )
+        return {"status": "verified", "auth": token_data.model_dump()}
+
+    return {"status": "expired"}

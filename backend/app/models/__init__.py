@@ -1,5 +1,5 @@
 from backend.app.core.database import Base
-from backend.app.models.user import User, Address, Notification, UserRole, BookingStatus, OrderStatus, PaymentStatus
+from backend.app.models.user import User, Address, Notification, WhatsAppLoginChallenge, UserRole, BookingStatus, OrderStatus, PaymentStatus
 from backend.app.models.catalog import (
     Service, ProfessionalProfile, Salon, SalonStaff, Product, ProductVariant,
     Availability, PartnerDraft, service_professionals
@@ -21,6 +21,7 @@ __all__ = [
     "User",
     "Address",
     "Notification",
+    "WhatsAppLoginChallenge",
     "UserRole",
     "BookingStatus",
     "OrderStatus",

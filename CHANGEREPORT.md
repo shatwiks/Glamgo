@@ -4,6 +4,79 @@
 
 ---
 
+## Prompt Entry — `2026-12-27`: 6-Section Specialist & Product Seller Onboarding + Push & Live Release
+
+**Objective & Timestamp:** Upgrade Specialist (at-home beauty professional) and Product Seller (beauty brand / authorised distributor) registration from the legacy 7-field form to structured 6-section onboarding flows matching the Salon Owner onboarding quality across backend, web, and Admin Application Inspector, plus commit & push all pending QA, WhatsApp 1-tap login, and onboarding changes to `origin/release/54ba3db` (`2026-12-27T21:55+05:30`).
+
+### Modified / Added Files
+- `backend/app/schemas/partner.py`: Added 6-section `SpecialistRegistrationPayload` (Personal & KYC, Skills & Experience, Service Areas & Availability, Kit & Portfolio, Payment Details, Hygiene Pledge) and `SellerRegistrationPayload` (Business & Owner, Tax & Brand Authenticity with mandatory Brand Authorisation Letter for Authorised Distributors and PAN format validation, Warehouse & Pickup, Catalog & Ops, Policies with mandatory 7-day escrow return acceptance, Payment Details, Authenticity Pledge), preserving backward compatibility with legacy fields on `PartnerApplicationCreate`.
+- `backend/app/api/v1/partners.py`: Added public upload categories (`specialist_photo`, `specialist_portfolio`, `seller_logo`, `seller_catalog_sample`) while keeping KYC/ID/GST/brand-auth/license/bank proofs private; extracted shared `_verify_upload_ownership()` helper; persisted structured `application_data_json` and rich summary descriptions on `POST /api/v1/partners/apply`.
+- `backend/app/api/v1/admin.py`: Imported `Availability`; upgraded `approve_partner_draft()` to auto-populate `ProfessionalProfile` (`name`, `audience`, `city`, `area`, `specialty`, `experience`, `price`, `img` from uploaded profile photo) and seed `Availability` working days when approving structured Specialist applications; set fallback `reviews=0`.
+- `backend/tests/test_qa_remediation.py`: Added `test_specialist_structured_application_and_approval` and `test_seller_structured_application_validation_and_persistence`.
+- `src/app.js`: Added 6-section `renderSpecialistRegistrationForm()` and `renderSellerRegistrationForm()` using shared `.salon-reg-*` styles and scoped upload/remove helpers (`formScope`), wired input/change/toggle/submit handlers, and upgraded `renderAdminSalonAppDetail()` to render Salon, Specialist, and Product Seller structured applications with masked bank accounts and clickable document previews.
+
+### Verification Results
+- `npm run build` (`vite build`) — succeeded in **2.16s** (`BUILD_EXIT=0`).
+- `pytest backend/tests/test_qa_remediation.py backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` (run inside `branch-release-54ba3db` with initialized temp SQLite DB) — **13 passed** (`PYTEST_EXIT=0`).
+
+---
+
+## Prompt Entry — `2026-12-27`: Live Review Count Sync (#8) & Push Token Deduplication (#9)
+
+**Objective & Timestamp:** Eliminate stale review-count vs `"No reviews yet"` contradictions (e.g., Apex Barber & Spa showing `196 reviews`) and deduplicate Expo push tokens per user (`2026-12-27T21:24+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.
+
+### Modified Files
+- `backend/app/api/v1/salons.py`, `backend/app/api/v1/services.py`, `backend/app/api/v1/products.py`: Aggregated real live review counts & averages from the `reviews` table via grouped queries (returning `0` when no written reviews exist).
+- `backend/app/api/v1/reviews.py`: On `POST /api/v1/reviews`, recomputed & persisted live `reviews` count and average `rating` on the target `Salon`/`Service`/`Product` and invalidated catalog cache.
+- `backend/app/services/push_service.py`: Deduplicated active push tokens via `dict.fromkeys()` inside `notify_user_async()`.
+- `src/app.js` & `src/mobile/stitchScreens.js`: Derived salon review count from live loaded reviews when available, hid hardcoded `126`/`120`/`86` fallbacks, and only rendered `(N reviews)` when count > 0. Updated empty state copy to `"No reviews yet — be the first to share your experience."`.
+- `backend/tests/test_qa_remediation.py`: Added `test_salon_review_counts_match_real_reviews()`.
+
+### Verification Results
+- `pytest backend/tests/test_qa_remediation.py backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` — **11 passed** (`PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **2.08s** (`WEB_BUILD_EXIT=0`).
+
+---
+
+## Prompt Entry — `2026-12-27`: QA Remediation (All 7 Meeting Issues — Backend + Web)
+
+**Objective & Timestamp:** Fix all 7 reported QA issues across Bengaluru-only enforcement, AI Concierge city awareness, floating dock overlap on `Save service`, missing seller listings for `b2`/`b3`/`b6` (`Barrier Repair Moisturiser` stock-sum drift), disabling `Place order` on inventory warnings, visible Partner Registration Basic Details labels, and consistent checkout/payment typography (`2026-12-27T21:10+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.
+
+### Created / Modified Files
+- `backend/app/models/catalog.py`, `backend/app/schemas/catalog.py`, `backend/app/core/database.py`, `backend/app/services/seed_service.py`: Restricted default & seeded at-home `service_cities` to `"Bengaluru"` and repaired missing active product `SellerListing` rows during seeding.
+- `backend/app/services/commerce_service.py`: Added `repair_missing_product_listings()` (handles legacy stock-sum drift such as `b2` `stock=97` vs `50+50=100` without inventing stock) and invoked it as a self-heal inside `_resolve_reservation_line()` before raising `404 No active seller listing`.
+- `backend/app/services/catalog_hygiene.py` & `backend/app/main.py`: Added and wired `reconcile_live_catalog_integrity()` on startup housekeeping to restrict seeded at-home services to Bengaluru and repair active products missing `SellerListing` rows (`b2`, `b3`, `b6`).
+- `backend/app/services/ai_concierge_service.py` & `backend/app/api/v1/concierge.py`: Added `detect_mentioned_city()`, defaulted city to `"Bengaluru"`, strictly excluded at-home services & `book-home`/`service-detail` actions for non-Bengaluru cities in both Gemini context/validators and fallback responses, and offered `Switch to Bengaluru`, `Beauty Store`, and WhatsApp instead.
+- `backend/tests/test_qa_remediation.py` *(new)*: Verified startup integrity reconciliation, `b2` listing auto-repair/self-heal on `reserve_inventory`, and AI Concierge blocking `"facial in Mumbai"` while allowing Bengaluru.
+- `src/app.js` & `src/mobile/stitchScreens.js`: Enforced Bengaluru-only in `isServiceAvailableInCity`/`isProAvailableInCity` & `serviceDetail()` (shows switch-to-Bengaluru CTA), updated `buildLocalAiReply()`, toggled `body.is-detail-view`, disabled `place-order` on `resError` (both desktop & mobile checkout + click guard), and added visible `Email address *` label + required stars + `Bengaluru` default city in `#partner-apply-form`.
+- `styles.css` & `src/styles/stitch-mobile.css`: Moved `.floating-concierge-dock` to bottom-left on desktop detail views (above sticky bars on mobile) with `.detail-page` bottom padding so `Save service` is never covered, and enforced consistent `var(--sans)` + `tabular-nums` across checkout/payment controls & totals.
+
+### Verification Results
+- `pytest backend/tests/test_qa_remediation.py backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` — **10 passed** (`PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **2.86s** (`WEB_BUILD_EXIT=0`).
+
+---
+
+## Prompt Entry — `2026-12-27`: Replace Mobile SMS OTP with ₹0 1-Tap WhatsApp Login (Backend + Web)
+
+**Objective & Timestamp:** Remove the Mobile SMS OTP login UI from desktop & mobile web and replace it with ₹0 1-Tap WhatsApp Login backed by Meta's official WhatsApp Cloud API incoming webhook (`2026-12-27T20:34+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md`.
+
+### Created / Modified Files
+- `backend/app/core/config.py`: Added optional `WHATSAPP_LOGIN_NUMBER`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, and `WHATSAPP_PHONE_NUMBER_ID` settings (empty defaults for safe unconfigured boot).
+- `backend/app/models/user.py` & `backend/app/models/__init__.py`: Added and exported `WhatsAppLoginChallenge` model (`whatsapp_login_challenges`).
+- `backend/app/core/database.py`: Added portable `CREATE TABLE IF NOT EXISTS whatsapp_login_challenges` migration and `idx_wa_login_session` / `idx_wa_login_code` indexes.
+- `backend/app/api/v1/auth.py`: Added `GET /whatsapp/config`, `POST /whatsapp/start`, `GET /whatsapp/webhook`, `POST /whatsapp/webhook` (HMAC-SHA256 `X-Hub-Signature-256` verification, auto-provisions customers using WhatsApp profile name, blocks admin accounts, optional confirmation reply), and single-use `GET /whatsapp/status/{session_id}`. Kept legacy `/otp/request` and `/otp/verify` intact for backward compatibility.
+- `backend/tests/test_whatsapp_login.py` *(new)*: Verified unconfigured `503` guard, webhook GET token validation, HMAC-SHA256 POST signature check, customer provisioning + `/auth/me` JWT check, single-use expiry, and admin protection.
+- `src/api.js`: Added `/auth/whatsapp/` to non-refreshable auth prefixes and exported `apiGetWhatsAppLoginConfig`, `apiStartWhatsAppLogin`, and `apiPollWhatsAppLoginStatus`.
+- `src/app.js` & `src/mobile/stitchScreens.js`: Removed `Mobile OTP` tab and forms from desktop & mobile web auth; replaced with `WhatsApp` tab featuring unconfigured fallback to Email OTP, `wa.me` deep-link + `GLAM-XXXXXX` code card, and automatic 2s/focus polling sign-in hydration.
+
+### Verification Results
+- `pytest backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` — **8 passed** (`PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **5.17s** (`WEB_BUILD_EXIT=0`).
+- `Select-String -Path "src\app.js","src\mobile\stitchScreens.js" -Pattern "Mobile OTP"` — **0 matches**.
+
+---
+
 ## Prompt Entry — `2026-12-27`: Fast Non-Blocking Backend Cold Boot & Live Web "Get App" Modal
 
 **Objective & Timestamp:** Dramatically reduce Render cold-boot time by moving idempotent startup schema/index/hygiene queries off the synchronous lifespan path, and wire up the Web "Get App" modal with the live direct Android APK link, real scannable QR code, WhatsApp share, Copy Link, and iPhone Home Screen guide (`2026-12-27T02:41+05:30`). Committed & pushed to `origin/release/54ba3db` on explicit user instruction (`2026-12-27T02:51+05:30`).

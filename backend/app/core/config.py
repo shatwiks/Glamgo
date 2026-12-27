@@ -57,6 +57,12 @@ class Settings(BaseSettings):
 
     # AI Concierge & WhatsApp Desk
     WHATSAPP_CONCIERGE_NUMBER: str = "916360849512"
+    # WhatsApp Cloud API — ₹0 1-Tap Inbound Login Verification
+    WHATSAPP_LOGIN_NUMBER: str = ""      # E.164 digits only (e.g. 919876543210)
+    WHATSAPP_VERIFY_TOKEN: str = ""      # Secret string for Meta webhook verification
+    WHATSAPP_APP_SECRET: str = ""        # Meta App Secret for X-Hub-Signature-256 HMAC check
+    WHATSAPP_ACCESS_TOKEN: str = ""      # Optional: sends a free confirmation reply (within 1,000/mo service tier)
+    WHATSAPP_PHONE_NUMBER_ID: str = ""   # Optional: paired with WHATSAPP_ACCESS_TOKEN
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.1-flash-lite"
 

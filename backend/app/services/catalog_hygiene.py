@@ -3,10 +3,16 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from backend.app.models.booking import Booking
-from backend.app.models.catalog import Product, ProfessionalProfile, Salon
+from backend.app.models.catalog import Product, ProfessionalProfile, Salon, Service
 from backend.app.models.commerce import SellerListing
 from backend.app.models.order import OrderItem
+from backend.app.models.user import User, UserRole
 from backend.app.services.cache_service import cache_service
+
+SEEDED_BENGALURU_SERVICE_IDS = frozenset({
+    "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
+    "ms1", "ms2", "ms3", "ms4", "ms5", "ms6", "ms7", "ms8",
+})
 
 BLOCKED_TEST_PRODUCT_IDS = frozenset({"b1795616802711", "b1795344489468"})
 BLOCKED_TEST_SALON_IDS = frozenset({"sal-4cf193", "sal-633f7d", "sal-a074bf"})
@@ -111,3 +117,63 @@ def purge_known_test_catalog_entries(db: Session) -> dict[str, int]:
         cache_service.invalidate_catalog()
 
     return counts
+
+
+def reconcile_live_catalog_integrity(db: Session) -> dict[str, int]:
+    """
+    Idempotently enforce Bengaluru-only seeded at-home services and ensure every active
+    in-stock product has canonical active SellerListing rows so checkout never throws
+    'No active seller listing' for live storefront products (e.g. b2, b3, b6).
+    """
+    from backend.app.services.commerce_service import CommerceService
+
+    stats = {"services_city_updated": 0, "products_listings_repaired": 0}
+    changed = False
+
+    # 1. Restrict seeded at-home services to Bengaluru only
+    svcs = db.query(Service).filter(Service.id.in_(SEEDED_BENGALURU_SERVICE_IDS)).all()
+    for svc in svcs:
+        if (svc.service_cities or "").strip() != "Bengaluru":
+            svc.service_cities = "Bengaluru"
+            stats["services_city_updated"] += 1
+            changed = True
+
+    # 2. Repair active in-stock products missing active SellerListing rows
+    default_seller = (
+        db.query(User)
+        .filter(User.email == "seller@glamgo.com", User.is_active == True)
+        .first()
+    ) or (
+        db.query(User)
+        .filter(User.role == UserRole.SELLER, User.is_active == True)
+        .order_by(User.id.asc())
+        .first()
+    )
+
+    active_products = (
+        db.query(Product)
+        .filter(Product.is_active == True, Product.stock > 0)
+        .all()
+    )
+    for prod in active_products:
+        if is_known_test_catalog_entry(kind="product", item_id=prod.id, name=prod.name, brand=prod.brand):
+            continue
+        has_active = (
+            db.query(SellerListing.id)
+            .filter(SellerListing.product_id == prod.id, SellerListing.is_active == True)
+            .first()
+            is not None
+        )
+        if not has_active:
+            repaired = CommerceService.repair_missing_product_listings(
+                db, prod, fallback_seller_id=default_seller.id if default_seller else None
+            )
+            if repaired:
+                stats["products_listings_repaired"] += 1
+                changed = True
+
+    if changed:
+        db.commit()
+        cache_service.invalidate_catalog()
+
+    return stats

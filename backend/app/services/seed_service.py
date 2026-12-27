@@ -16,23 +16,23 @@ SHOP_IMG = './assets/shop-editorial.webp'
 photo = lambda pid, w=900: f"https://images.unsplash.com/{pid}?auto=format&fit=crop&w={w}&q=85"
 
 SERVICES_DATA = [
-    {"id": "s1", "name": "The Signature Facial", "category": "Skin", "price": 1499.0, "duration": "75 min", "rating": 4.9, "reviews": 126, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1570172619644-dfd03ed5d881"), "desc": "A restorative cleanse, massage and glow treatment tailored to your skin.", "audience": "women"},
-    {"id": "s2", "name": "Express Hair Styling", "category": "Hair", "price": 899.0, "duration": "45 min", "rating": 4.8, "reviews": 98, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1562322140-8baeececf3df"), "desc": "A polished blowout and styling session for every occasion.", "audience": "women"},
-    {"id": "s3", "name": "Classic Manicure", "category": "Nails", "price": 699.0, "duration": "50 min", "rating": 4.9, "reviews": 84, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1604654894610-df63bc536371"), "desc": "Nail shaping, cuticle care, hand massage and a flawless finish.", "audience": "women"},
-    {"id": "s4", "name": "Occasion Makeup", "category": "Makeup", "price": 2499.0, "duration": "90 min", "rating": 4.9, "reviews": 112, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1522335789203-aabd1fc54bc9"), "desc": "A look made for you, from soft radiance to evening glamour.", "audience": "women"},
-    {"id": "s5", "name": "Relax & Restore Massage", "category": "Spa", "price": 1799.0, "duration": "60 min", "rating": 4.8, "reviews": 71, "service_cities": "Mumbai,Bengaluru", "img": photo("photo-1540555700478-4be289fbecef"), "desc": "A calm, deeply relaxing ritual in the comfort of your home.", "audience": "unisex"},
-    {"id": "s6", "name": "Smooth Finish Waxing", "category": "Waxing", "price": 599.0, "duration": "40 min", "rating": 4.8, "reviews": 63, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1570172619644-dfd03ed5d881"), "desc": "Gentle, professional waxing with quality products and careful technique.", "audience": "women"},
-    {"id": "s7", "name": "Brow & Threading Edit", "category": "Threading", "price": 299.0, "duration": "25 min", "rating": 4.9, "reviews": 103, "service_cities": "Mumbai,Delhi", "img": photo("photo-1522335789203-aabd1fc54bc9"), "desc": "Precise brow shaping and threading for a beautifully defined finish.", "audience": "women"},
-    {"id": "s8", "name": "The Complete Glow", "category": "Packages", "price": 3299.0, "duration": "150 min", "rating": 4.9, "reviews": 56, "service_cities": "Mumbai,Bengaluru,Delhi", "img": photo("photo-1540555700478-4be289fbecef"), "desc": "Facial, manicure and hair styling in one considered package.", "audience": "women"},
+    {"id": "s1", "name": "The Signature Facial", "category": "Skin", "price": 1499.0, "duration": "75 min", "rating": 4.9, "reviews": 126, "service_cities": "Bengaluru", "img": photo("photo-1570172619644-dfd03ed5d881"), "desc": "A restorative cleanse, massage and glow treatment tailored to your skin.", "audience": "women"},
+    {"id": "s2", "name": "Express Hair Styling", "category": "Hair", "price": 899.0, "duration": "45 min", "rating": 4.8, "reviews": 98, "service_cities": "Bengaluru", "img": photo("photo-1562322140-8baeececf3df"), "desc": "A polished blowout and styling session for every occasion.", "audience": "women"},
+    {"id": "s3", "name": "Classic Manicure", "category": "Nails", "price": 699.0, "duration": "50 min", "rating": 4.9, "reviews": 84, "service_cities": "Bengaluru", "img": photo("photo-1604654894610-df63bc536371"), "desc": "Nail shaping, cuticle care, hand massage and a flawless finish.", "audience": "women"},
+    {"id": "s4", "name": "Occasion Makeup", "category": "Makeup", "price": 2499.0, "duration": "90 min", "rating": 4.9, "reviews": 112, "service_cities": "Bengaluru", "img": photo("photo-1522335789203-aabd1fc54bc9"), "desc": "A look made for you, from soft radiance to evening glamour.", "audience": "women"},
+    {"id": "s5", "name": "Relax & Restore Massage", "category": "Spa", "price": 1799.0, "duration": "60 min", "rating": 4.8, "reviews": 71, "service_cities": "Bengaluru", "img": photo("photo-1540555700478-4be289fbecef"), "desc": "A calm, deeply relaxing ritual in the comfort of your home.", "audience": "unisex"},
+    {"id": "s6", "name": "Smooth Finish Waxing", "category": "Waxing", "price": 599.0, "duration": "40 min", "rating": 4.8, "reviews": 63, "service_cities": "Bengaluru", "img": photo("photo-1570172619644-dfd03ed5d881"), "desc": "Gentle, professional waxing with quality products and careful technique.", "audience": "women"},
+    {"id": "s7", "name": "Brow & Threading Edit", "category": "Threading", "price": 299.0, "duration": "25 min", "rating": 4.9, "reviews": 103, "service_cities": "Bengaluru", "img": photo("photo-1522335789203-aabd1fc54bc9"), "desc": "Precise brow shaping and threading for a beautifully defined finish.", "audience": "women"},
+    {"id": "s8", "name": "The Complete Glow", "category": "Packages", "price": 3299.0, "duration": "150 min", "rating": 4.9, "reviews": 56, "service_cities": "Bengaluru", "img": photo("photo-1540555700478-4be289fbecef"), "desc": "Facial, manicure and hair styling in one considered package.", "audience": "women"},
     {"id": "s9", "name": "Botanical De-Tan & Glass Skin", "category": "Skin", "price": 1699.0, "duration": "65 min", "rating": 4.9, "reviews": 88, "service_cities": "Bengaluru", "img": photo("photo-1552693673-1bf958298935"), "desc": "Bengaluru-exclusive niacinamide enzyme peel, cryo roller lymphatic drainage, and peptide sheet mask.", "audience": "women"},
-    {"id": "ms1", "name": "Swedish Full Body Massage for Men", "category": "Spa", "price": 1899.0, "duration": "60 min", "rating": 4.9, "reviews": 142, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-service-massage.webp", "desc": "Beat fatigue before it beats you. Deep pressure rhythmic strokes and warm aromatherapy oil to release severe tension and revive tired muscles.", "audience": "men"},
-    {"id": "ms2", "name": "Signature Beard Sculpt & Hot Towel", "category": "Hair", "price": 699.0, "duration": "40 min", "rating": 4.9, "reviews": 118, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-service-beard.webp", "desc": "Precision razor fade line-up, steam conditioning, hot towel treatment, and botanical beard serum.", "audience": "men"},
-    {"id": "ms3", "name": "Men's Precision Cut & Matte Finish", "category": "Hair", "price": 799.0, "duration": "45 min", "rating": 4.8, "reviews": 96, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-service-hair.webp", "desc": "Scissor-over-comb precision haircut, scalp wash, and natural clay styling.", "audience": "men"},
-    {"id": "ms4", "name": "Men's HydraGlo Detox Facial", "category": "Skin", "price": 1699.0, "duration": "60 min", "rating": 4.9, "reviews": 104, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-service-facial.webp", "desc": "Triple active salicylic peel, blackhead extraction, cold-hammer pore tightening, and antioxidant infusion.", "audience": "men"},
-    {"id": "ms5", "name": "Laser De-Tan & Skin Defense", "category": "Skin", "price": 1999.0, "duration": "50 min", "rating": 4.9, "reviews": 78, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-skin.webp", "desc": "Targeted sun-damage reversal, hyperpigmentation correction, and clinical hydration for men's skin.", "audience": "men"},
-    {"id": "ms6", "name": "Body Toning & Deep Tissue Recovery", "category": "Spa", "price": 2299.0, "duration": "75 min", "rating": 4.8, "reviews": 65, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-massage.webp", "desc": "Focused muscular restoration with percussion therapy, herbal compression, and active cooling balms.", "audience": "men"},
-    {"id": "ms7", "name": "Executive Grooming Ritual", "category": "Packages", "price": 3499.0, "duration": "120 min", "rating": 5.0, "reviews": 52, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-home-editorial.webp", "desc": "Full haircut, beard sculpt, HydraGlo facial, and neck-shoulder de-stress massage in one comprehensive session.", "audience": "men"},
-    {"id": "ms8", "name": "Active Charcoal Pedicure & Foot Reflexology", "category": "Spa", "price": 1199.0, "duration": "50 min", "rating": 4.8, "reviews": 41, "service_cities": "Mumbai,Bengaluru,Delhi", "img": "./assets/men-category-body.webp", "desc": "Charcoal soak, dead skin exfoliation, cuticle care, deep paraffin wrap, and acupressure foot massage.", "audience": "men"},
+    {"id": "ms1", "name": "Swedish Full Body Massage for Men", "category": "Spa", "price": 1899.0, "duration": "60 min", "rating": 4.9, "reviews": 142, "service_cities": "Bengaluru", "img": "./assets/men-service-massage.webp", "desc": "Beat fatigue before it beats you. Deep pressure rhythmic strokes and warm aromatherapy oil to release severe tension and revive tired muscles.", "audience": "men"},
+    {"id": "ms2", "name": "Signature Beard Sculpt & Hot Towel", "category": "Hair", "price": 699.0, "duration": "40 min", "rating": 4.9, "reviews": 118, "service_cities": "Bengaluru", "img": "./assets/men-service-beard.webp", "desc": "Precision razor fade line-up, steam conditioning, hot towel treatment, and botanical beard serum.", "audience": "men"},
+    {"id": "ms3", "name": "Men's Precision Cut & Matte Finish", "category": "Hair", "price": 799.0, "duration": "45 min", "rating": 4.8, "reviews": 96, "service_cities": "Bengaluru", "img": "./assets/men-service-hair.webp", "desc": "Scissor-over-comb precision haircut, scalp wash, and natural clay styling.", "audience": "men"},
+    {"id": "ms4", "name": "Men's HydraGlo Detox Facial", "category": "Skin", "price": 1699.0, "duration": "60 min", "rating": 4.9, "reviews": 104, "service_cities": "Bengaluru", "img": "./assets/men-service-facial.webp", "desc": "Triple active salicylic peel, blackhead extraction, cold-hammer pore tightening, and antioxidant infusion.", "audience": "men"},
+    {"id": "ms5", "name": "Laser De-Tan & Skin Defense", "category": "Skin", "price": 1999.0, "duration": "50 min", "rating": 4.9, "reviews": 78, "service_cities": "Bengaluru", "img": "./assets/men-skin.webp", "desc": "Targeted sun-damage reversal, hyperpigmentation correction, and clinical hydration for men's skin.", "audience": "men"},
+    {"id": "ms6", "name": "Body Toning & Deep Tissue Recovery", "category": "Spa", "price": 2299.0, "duration": "75 min", "rating": 4.8, "reviews": 65, "service_cities": "Bengaluru", "img": "./assets/men-massage.webp", "desc": "Focused muscular restoration with percussion therapy, herbal compression, and active cooling balms.", "audience": "men"},
+    {"id": "ms7", "name": "Executive Grooming Ritual", "category": "Packages", "price": 3499.0, "duration": "120 min", "rating": 5.0, "reviews": 52, "service_cities": "Bengaluru", "img": "./assets/men-home-editorial.webp", "desc": "Full haircut, beard sculpt, HydraGlo facial, and neck-shoulder de-stress massage in one comprehensive session.", "audience": "men"},
+    {"id": "ms8", "name": "Active Charcoal Pedicure & Foot Reflexology", "category": "Spa", "price": 1199.0, "duration": "50 min", "rating": 4.8, "reviews": 41, "service_cities": "Bengaluru", "img": "./assets/men-category-body.webp", "desc": "Charcoal soak, dead skin exfoliation, cuticle care, deep paraffin wrap, and acupressure foot massage.", "audience": "men"},
 ]
 
 PROFESSIONALS_DATA = [
@@ -344,11 +344,8 @@ def seed_database(db: Session):
                 service.desc = s_data["desc"]
             if "price" in s_data:
                 service.price = s_data["price"]
-            if not service.service_cities or (
-                service.service_cities == "Mumbai,Bengaluru,Delhi"
-                and s_data.get("service_cities") != "Mumbai,Bengaluru,Delhi"
-            ):
-                service.service_cities = s_data["service_cities"]
+            if not service.service_cities or "mumbai" in service.service_cities.lower() or "delhi" in service.service_cities.lower():
+                service.service_cities = "Bengaluru"
     db.commit()
 
     # 3. Seed Professionals
@@ -519,6 +516,19 @@ def seed_database(db: Session):
                 product.description = p_data["description"]
                 changed = True
             if changed:
+                db.commit()
+            from backend.app.models.commerce import SellerListing
+            from backend.app.services.commerce_service import CommerceService
+            has_active_listing = (
+                db.query(SellerListing.id)
+                .filter(SellerListing.product_id == product.id, SellerListing.is_active == True)
+                .first()
+                is not None
+            )
+            if not has_active_listing:
+                CommerceService.repair_missing_product_listings(
+                    db, product, fallback_seller_id=seller_user.id if seller_user else None
+                )
                 db.commit()
 
     # 6. Seed Default Coupon

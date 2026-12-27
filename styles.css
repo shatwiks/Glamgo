@@ -4090,6 +4090,19 @@ summary:focus-visible {
   gap: 8px;
 }
 
+.checkout-page,
+.checkout-block,
+.payment-options button,
+.order-summary {
+  font-family: var(--sans);
+}
+
+.order-summary .summary-total strong,
+.checkout-item-row strong {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
 .payment-options button {
   border: 1px solid var(--border);
   background: transparent;
@@ -4098,6 +4111,7 @@ summary:focus-visible {
   align-items: center;
   gap: 9px;
   padding: 8px 10px;
+  font-family: var(--sans);
   font-size: 12px;
   font-weight: 600;
   text-align: left;
@@ -7676,6 +7690,26 @@ body.theme-men {
 body.modal-open .floating-concierge-dock {
   opacity: 0;
   pointer-events: none;
+}
+
+.detail-page {
+  padding-bottom: 120px;
+}
+
+@media (min-width: 769px) {
+  body.is-detail-view .floating-concierge-dock {
+    left: 24px;
+    right: auto;
+    bottom: 20px;
+  }
+}
+
+@media (max-width: 768px) {
+  body.is-detail-view .floating-concierge-dock {
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px)) !important;
+    right: 14px !important;
+    left: auto !important;
+  }
 }
 
 .concierge-capsule-island {

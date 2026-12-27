@@ -53,13 +53,45 @@ def _matches_city(cities: List[str], city: str) -> bool:
     return any(c == x.strip().lower() for x in (cities or []))
 
 
+_CITY_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("bengaluru", "Bengaluru"),
+    ("bangalore", "Bengaluru"),
+    ("mumbai", "Mumbai"),
+    ("bombay", "Mumbai"),
+    ("new delhi", "Delhi"),
+    ("delhi", "Delhi"),
+    ("ncr", "Delhi"),
+    ("pune", "Pune"),
+    ("hyderabad", "Hyderabad"),
+    ("chennai", "Chennai"),
+    ("kolkata", "Kolkata"),
+    ("ahmedabad", "Ahmedabad"),
+    ("jaipur", "Jaipur"),
+    ("goa", "Goa"),
+)
+
+
+def detect_mentioned_city(text: str) -> Optional[str]:
+    low = (text or "").strip().lower()
+    if not low:
+        return None
+    import re as _re
+    for needle, canonical in _CITY_PATTERNS:
+        if _re.search(rf"\b{_re.escape(needle)}\b", low):
+            return canonical
+    return None
+
+
 def build_catalog_context(
     db: Session,
     city: str,
     audience: Optional[str],
     user: Optional[User] = None,
+    message: str = "",
 ) -> Tuple[str, Dict[str, Any]]:
-    norm_city = (city or "Mumbai").strip() or "Mumbai"
+    norm_city = (city or "Bengaluru").strip() or "Bengaluru"
+    effective_city = detect_mentioned_city(message) or norm_city
+    is_bengaluru = effective_city.lower() == "bengaluru"
     norm_aud = (audience or "women").strip().lower()
 
     svc_q = db.query(Service).options(selectinload(Service.owner_professional)).filter(
@@ -72,15 +104,14 @@ def build_catalog_context(
     else:
         svc_aud_rows = svc_q.order_by(Service.rating.desc(), Service.price.asc()).all()
 
-    city_services = [s for s in svc_aud_rows if _matches_city(s.cities, norm_city)]
-    bengaluru_services = [s for s in svc_aud_rows if _matches_city(s.cities, "Bengaluru")]
+    city_services = [s for s in svc_aud_rows if _matches_city(s.cities, "Bengaluru")] if is_bengaluru else []
 
     sal_q = db.query(Salon).options(selectinload(Salon.menu_services))
     sal_aud = _audience_filter(Salon, norm_aud)
     if sal_aud is not None:
         sal_q = sal_q.filter(sal_aud)
     all_salons = sal_q.order_by(Salon.rating.desc()).all()
-    city_salons = [s for s in all_salons if (s.city or "").strip().lower() == norm_city.lower()]
+    city_salons = [s for s in all_salons if (s.city or "").strip().lower() == effective_city.lower()]
 
     prod_q = db.query(Product).filter(Product.is_active == True, Product.stock > 0)
     prod_aud = _audience_filter(Product, norm_aud)
@@ -88,7 +119,8 @@ def build_catalog_context(
         prod_q = prod_q.filter(prod_aud)
     products = prod_q.order_by(Product.rating.desc(), Product.price.asc()).limit(16).all()
 
-    valid_service_ids = {str(s.id) for s in svc_aud_rows}
+    # Deterministically strip any book-home / service-detail action outside Bengaluru
+    valid_service_ids = {str(s.id) for s in city_services} if is_bengaluru else set()
     valid_salon_ids = {str(s.id) for s in all_salons}
     valid_salon_menu_map: Dict[str, set] = {}
     for sal in all_salons:
@@ -98,22 +130,27 @@ def build_catalog_context(
     valid_product_ids = {str(p.id) for p in products}
 
     lines: List[str] = [
-        f"Active city: {norm_city}",
-        f"Active preference: {norm_aud} (note: At-home services operate primarily in Bengaluru unless listed for active city).",
+        f"Active city: {effective_city}",
+        f"At-home services available in {effective_city}: {'YES (Bengaluru)' if is_bengaluru else 'NO — Bengaluru only'}",
+        f"Active preference: {norm_aud}.",
         "",
         "AT-HOME SERVICES:",
     ]
-    display_services = city_services if city_services else bengaluru_services[:8]
-    if not city_services and norm_city.lower() != "bengaluru":
-        lines.append(f"(Note: 0 at-home services in {norm_city}; Bengaluru services shown below for reference — you may offer action location-set id='Indiranagar, Bengaluru' to switch city.)")
-    for s in display_services[:14]:
-        pro_note = f", specialist={s.professional_name}" if s.professional_name else ""
+    if is_bengaluru:
+        for s in city_services[:14]:
+            pro_note = f", specialist={s.professional_name}" if s.professional_name else ""
+            lines.append(
+                f"- id={s.id} | {s.name} | cat={s.category} | aud={s.audience} | ₹{int(round(s.price))} | {s.duration}{pro_note} | {s.desc}"
+            )
+    else:
         lines.append(
-            f"- id={s.id} | {s.name} | cat={s.category} | aud={s.audience} | ₹{int(round(s.price))} | {s.duration}{pro_note} | {s.desc}"
+            f"(At-home services are NOT available in {effective_city} — currently Bengaluru only. "
+            f"Do NOT recommend or offer to book any at-home service for {effective_city}. "
+            f"Offer action location-set id='Indiranagar, Bengaluru', Beauty Store products, or WhatsApp instead.)"
         )
 
     lines.append("")
-    lines.append(f"SALONS IN {norm_city.upper()}:")
+    lines.append(f"SALONS IN {effective_city.upper()}:")
     if city_salons:
         for sal in city_salons[:8]:
             menu = [m for m in (sal.menu_services or []) if getattr(m, "is_active", True)]
@@ -267,7 +304,7 @@ def generate_gemini_concierge_reply(
     if not api_key:
         return None
 
-    context_text, validators = build_catalog_context(db, city, audience, user)
+    context_text, validators = build_catalog_context(db, city, audience, user, message=message)
     primary = (getattr(settings, "GEMINI_MODEL", "gemini-3.1-flash-lite") or "gemini-3.1-flash-lite").strip()
     candidate_models = [primary] + [m for m in FALLBACK_GEMINI_MODELS if m != primary]
 
@@ -275,6 +312,7 @@ def generate_gemini_concierge_reply(
         "You are GlamGo AI Beauty Concierge — warm, concise, luxurious, and practical. "
         f"Current portal tab: {experience or 'home'}.\n"
         "RULES:\n"
+        "0. LOCATION POLICY (STRICT): At-home beauty services operate ONLY in Bengaluru. If the active city or user prompt mentions ANY city other than Bengaluru (e.g. Mumbai, Delhi, Pune, Hyderabad), DO NOT recommend or offer to book any at-home service — clearly state at-home services are currently available in Bengaluru only, and offer `Switch to Bengaluru`, Beauty Store products (delivered nationwide), or WhatsApp assistance.\n"
         "1. ONLY recommend services, salon menu items, salons, and products explicitly listed in the LIVE CATALOG below. NEVER invent names, prices, durations, or IDs.\n"
         "2. Keep replies crisp (2-4 short sentences, use **bold** for product/service names and ₹ prices).\n"
         "3. Return 1 to 3 actionable buttons in `actions` using ONLY valid IDs from the catalog:\n"

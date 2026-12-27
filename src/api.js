@@ -143,7 +143,7 @@ export async function apiRequest(endpoint, options = {}) {
     }
 
     // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (allow /auth/me; skip auth flows & /payments/ gateway errors)
-    const isNonRefreshableAuth = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/otp/', '/auth/password-reset/'].some(p => endpoint.startsWith(p));
+    const isNonRefreshableAuth = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/otp/', '/auth/whatsapp/', '/auth/password-reset/'].some(p => endpoint.startsWith(p));
     if (res.status === 401 && !options._retry && !isNonRefreshableAuth && !endpoint.startsWith('/payments/')) {
       const refreshToken = tokenStorage.getRefresh();
       if (refreshToken) {
@@ -288,6 +288,25 @@ export async function apiVerifyEmailOtp(email, otp) {
   });
   if (data?.access_token) tokenStorage.set(data.access_token);
   if (data?.refresh_token) tokenStorage.setRefresh(data.refresh_token);
+  return data;
+}
+
+export async function apiGetWhatsAppLoginConfig() {
+  return await apiRequest('/auth/whatsapp/config');
+}
+
+export async function apiStartWhatsAppLogin() {
+  return await apiRequest('/auth/whatsapp/start', {
+    method: 'POST',
+  });
+}
+
+export async function apiPollWhatsAppLoginStatus(sessionId) {
+  const data = await apiRequest(`/auth/whatsapp/status/${encodeURIComponent(sessionId)}`);
+  if (data?.status === 'verified' && data.auth?.access_token) {
+    tokenStorage.set(data.auth.access_token);
+    if (data.auth.refresh_token) tokenStorage.setRefresh(data.auth.refresh_token);
+  }
   return data;
 }
 

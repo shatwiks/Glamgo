@@ -22,7 +22,7 @@ class ServiceResponse(BaseModel):
     reviews: int
     img: str
     desc: str
-    cities: List[str] = ["Mumbai", "Bengaluru", "Delhi"]
+    cities: List[str] = ["Bengaluru"]
     salon_id: Optional[str] = None
     professional_id: Optional[int] = None
     professional_name: Optional[str] = None
@@ -44,7 +44,7 @@ class ServiceCreate(BaseModel):
     duration: str
     img: str
     desc: str
-    service_cities: Optional[str] = "Mumbai,Bengaluru,Delhi"
+    service_cities: Optional[str] = "Bengaluru"
 
 
 class ProfessionalResponse(BaseModel):

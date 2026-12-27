@@ -27,7 +27,7 @@ class Service(Base):
     reviews = Column(Integer, default=0)
     img = Column(String(500), nullable=False)
     desc = Column(Text, nullable=False)
-    service_cities = Column(String(255), nullable=False, default="Mumbai,Bengaluru,Delhi")
+    service_cities = Column(String(255), nullable=False, default="Bengaluru")
     salon_id = Column(String(50), ForeignKey("salons.id", ondelete="CASCADE"), nullable=True, index=True)
     professional_id = Column(Integer, ForeignKey("professional_profiles.id", ondelete="CASCADE"), nullable=True, index=True)
     is_active = Column(Boolean, default=True)
@@ -40,7 +40,7 @@ class Service(Base):
 
     @property
     def cities(self) -> list[str]:
-        raw = self.service_cities or "Mumbai,Bengaluru,Delhi"
+        raw = self.service_cities or "Bengaluru"
         return [c.strip() for c in raw.split(",") if c.strip()]
 
     @property

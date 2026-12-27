@@ -49,7 +49,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
         ],
         "services": [
             ("audience", "VARCHAR(20) NOT NULL DEFAULT 'unisex'"),
-            ("service_cities", "VARCHAR(255) NOT NULL DEFAULT 'Mumbai,Bengaluru,Delhi'"),
+            ("service_cities", "VARCHAR(255) NOT NULL DEFAULT 'Bengaluru'"),
             ("salon_id", "VARCHAR(50)"),
             ("professional_id", "INTEGER"),
         ],
@@ -94,6 +94,22 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
             )
             """
         )
+    if "whatsapp_login_challenges" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS whatsapp_login_challenges (
+                id {id_pk_type},
+                session_id VARCHAR(64) NOT NULL UNIQUE,
+                code VARCHAR(16) NOT NULL UNIQUE,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                verified_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                verified_phone VARCHAR(50),
+                expires_at {dt_type} NOT NULL,
+                created_at {dt_type} NOT NULL,
+                verified_at {dt_type}
+            )
+            """
+        )
     if "device_push_tokens" not in existing_tables:
         create_table_stmts.append(
             f"""
@@ -121,6 +137,22 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 screen VARCHAR(100),
                 metadata_json TEXT,
                 created_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "whatsapp_login_challenges" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS whatsapp_login_challenges (
+                id {id_pk_type},
+                session_id VARCHAR(64) NOT NULL UNIQUE,
+                code VARCHAR(16) NOT NULL UNIQUE,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                verified_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                verified_phone VARCHAR(50),
+                expires_at {dt_type} NOT NULL,
+                created_at {dt_type} NOT NULL,
+                verified_at {dt_type}
             )
             """
         )
@@ -186,6 +218,8 @@ def ensure_performance_indexes(bind_engine=None) -> List[str]:
         ("users", "idx_users_phone", "CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone)"),
         ("device_push_tokens", "idx_push_tokens_user_active", "CREATE INDEX IF NOT EXISTS idx_push_tokens_user_active ON device_push_tokens (user_id, is_active)"),
         ("app_telemetry_events", "idx_telemetry_type_created", "CREATE INDEX IF NOT EXISTS idx_telemetry_type_created ON app_telemetry_events (event_type, created_at)"),
+        ("whatsapp_login_challenges", "idx_wa_login_session", "CREATE INDEX IF NOT EXISTS idx_wa_login_session ON whatsapp_login_challenges (session_id)"),
+        ("whatsapp_login_challenges", "idx_wa_login_code", "CREATE INDEX IF NOT EXISTS idx_wa_login_code ON whatsapp_login_challenges (code)"),
     ]
 
     stmts = [(name, ddl) for table, name, ddl in index_specs if table in existing_tables]

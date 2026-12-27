@@ -2433,6 +2433,14 @@ body.st-mobile-shell .st-ai-messages {
   gap: 10px;
   text-align: left;
   color: var(--st-ink);
+  font-family: var(--sans);
+}
+
+.st-pay-row strong,
+.st-kv-card,
+.st-sticky-cta {
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .st-pay-row:last-child {

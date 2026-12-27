@@ -4,9 +4,9 @@ const SHADE_SWATCHES = {
   'Deep Berry': '#6B2D3E',
 };
 
-/* 04 · Sign In & Mobile OTP (Exact Stitch Layout) */
+/* 04 · Sign In & 1-Tap WhatsApp Login (Exact Stitch Layout) */
 export function renderStitchAuth({ state, otpCooldown = 0, icon, esc }) {
-  const mode = state.authMode || 'signin';
+  const mode = state.authMode || 'whatsapp';
   const isSignup = mode === 'signup';
   const isReset = mode === 'reset';
   const resendBtnHtml = (actionName, label = 'Resend OTP') =>
@@ -19,35 +19,39 @@ export function renderStitchAuth({ state, otpCooldown = 0, icon, esc }) {
 
   const segTabs = !isSignup && !isReset
     ? '<div class="st-auth-seg" role="tablist" aria-label="Sign in method">' +
-        '<button type="button" class="' + (mode === 'otp' ? 'active' : '') + '" data-action="auth-mode-set" data-id="otp">Mobile OTP</button>' +
+        '<button type="button" class="' + (mode === 'whatsapp' ? 'active' : '') + '" data-action="auth-mode-set" data-id="whatsapp">WhatsApp</button>' +
         '<button type="button" class="' + (mode === 'email_otp' ? 'active' : '') + '" data-action="auth-mode-set" data-id="email_otp">Email OTP</button>' +
         '<button type="button" class="' + (mode === 'signin' ? 'active' : '') + '" data-action="auth-mode-set" data-id="signin">Password</button>' +
       '</div>'
     : '';
 
   let formHtml = '';
-  if (mode === 'otp') {
-    formHtml = state.authOtpStage === 'verify'
-      ? '<form id="auth-otp-verify-form">' +
-          '<p style="margin:0 0 12px;font-size:13px;color:var(--st-ink-2)">6-digit code sent to <strong style="color:var(--st-ink)">' + esc(state.authOtpPhone) + '</strong></p>' +
-          '<div class="st-field-group">' +
-            '<label class="st-eyebrow" for="auth-otp-input">ENTER 6-DIGIT CODE</label>' +
-            '<input id="auth-otp-input" class="st-input-box st-tabular" name="otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="4 8 2 9 1 0" autocomplete="one-time-code" style="letter-spacing:.35em;text-align:center;font-weight:700;font-size:18px" />' +
-          '</div>' +
-          '<button type="submit" class="st-primary-btn">Verify &amp; Continue</button>' +
-          resendBtnHtml('auth-otp-resend', 'Resend OTP') +
-          '<p style="text-align:center;margin:10px 0 0"><button type="button" class="st-sec-link" data-action="auth-otp-restart">Use a different mobile number</button></p>' +
-        '</form>'
-      : '<form id="auth-otp-request-form">' +
-          '<div class="st-field-group">' +
-            '<label class="st-eyebrow" for="st-mobile-num">MOBILE NUMBER</label>' +
-            '<div class="st-phone-wrap">' +
-              '<span class="st-phone-prefix st-tabular">+91</span>' +
-              '<input id="st-mobile-num" name="phone" type="tel" required placeholder="98765 43210" autocomplete="tel" value="' + esc(state.authOtpPhone || '') + '" />' +
-            '</div>' +
-          '</div>' +
-          '<button type="submit" class="st-primary-btn">Send 6-Digit OTP</button>' +
-        '</form>';
+  if (mode === 'whatsapp') {
+    if (state.authWaEnabled === false) {
+      formHtml =
+        '<div class="st-wa-card" style="text-align:center;padding:18px;border:1px solid var(--st-border,#e7dfd3);border-radius:16px;background:var(--st-surface,#fff)">' +
+          '<p style="margin:0 0 6px;font-weight:700;font-size:16px;color:var(--st-ink)">WhatsApp Login activating soon</p>' +
+          '<p style="margin:0 0 14px;font-size:13px;color:var(--st-ink-2);line-height:1.5">1-Tap WhatsApp Login is being activated on this server — sign in instantly with Email OTP or Password right now.</p>' +
+          '<button type="button" class="st-primary-btn" data-action="auth-mode-set" data-id="email_otp">Continue with Email OTP</button>' +
+        '</div>';
+    } else if (state.authWaStage === 'verify') {
+      formHtml =
+        '<div class="st-wa-card" style="text-align:center;padding:18px;border:1px solid var(--st-border,#e7dfd3);border-radius:16px;background:var(--st-surface,#fff)">' +
+          '<p style="margin:0 0 6px;font-weight:700;font-size:16px;color:var(--st-ink)">Waiting for WhatsApp confirmation…</p>' +
+          '<p style="margin:0 0 12px;font-size:13px;color:var(--st-ink-2);line-height:1.5">Tap <strong>Send</strong> in WhatsApp on the prefilled message containing this code. You’ll sign in automatically.</p>' +
+          '<div style="display:inline-block;padding:9px 18px;border-radius:12px;border:1px solid var(--st-gold,#c6a15b);background:#faf6f0;font-weight:800;font-size:18px;letter-spacing:0.14em;margin-bottom:14px">' + esc(state.authWaCode || '') + '</div>' +
+          '<button type="button" class="st-primary-btn" style="background:#1E8E4E;color:#fff" data-action="auth-whatsapp-open">Open WhatsApp Again</button>' +
+          '<p style="text-align:center;margin:10px 0 0"><button type="button" class="st-sec-link" data-action="auth-whatsapp-cancel">Cancel</button></p>' +
+        '</div>';
+    } else {
+      formHtml =
+        '<div class="st-wa-card" style="text-align:center;padding:18px;border:1px solid var(--st-border,#e7dfd3);border-radius:16px;background:var(--st-surface,#fff)">' +
+          '<p style="margin:0 0 6px;font-weight:700;font-size:16px;color:var(--st-ink)">1-Tap WhatsApp Login</p>' +
+          '<p style="margin:0 0 14px;font-size:13px;color:var(--st-ink-2);line-height:1.5">No SMS fees or typing OTPs. Tap below to open WhatsApp and hit Send on the prefilled message — you’ll be signed in automatically.</p>' +
+          '<button type="button" class="st-primary-btn" style="background:#1E8E4E;color:#fff" data-action="auth-whatsapp-start">Continue with WhatsApp</button>' +
+          '<p style="text-align:center;margin:10px 0 0"><button type="button" class="st-sec-link" data-action="auth-mode-set" data-id="email_otp">Prefer Email OTP instead?</button></p>' +
+        '</div>';
+    }
   } else if (mode === 'email_otp') {
     formHtml = state.authEmailOtpStage === 'verify'
       ? '<form id="auth-email-otp-verify-form">' +
@@ -161,7 +165,7 @@ export function renderStitchServiceDetail({ service, state, userCity, reviewsHtm
           '<span class="st-eyebrow">AT-HOME ' + esc(service.category || 'RITUAL').toUpperCase() + ' &middot; ' + esc(userCity).toUpperCase() + '</span>' +
           '<h1 style="margin:6px 0;font-family:var(--serif);font-size:32px;line-height:1.1;font-weight:500">' + esc(service.name) + '</h1>' +
           '<p class="st-tabular" style="margin:0;font-size:13.5px;color:var(--st-ink-2)">' +
-            esc(service.duration || '60 min') + ' &middot; ' + esc(service.rating || '4.9') + '★ (' + esc(service.reviews || 126) + ' reviews) &middot; <strong style="color:var(--st-ink)">' + money(service.price) + '</strong>' +
+            esc(service.duration || '60 min') + ' &middot; ' + esc(service.rating || '4.9') + '★' + (Number(service.reviews || 0) > 0 ? ' (' + esc(service.reviews) + ' reviews)' : '') + ' &middot; <strong style="color:var(--st-ink)">' + money(service.price) + '</strong>' +
           '</p>' +
           (service.desc ? '<p style="margin:10px 0 0;font-size:13.5px;color:var(--st-ink-2);line-height:1.5">' + esc(service.desc) + '</p>' : '') +
         '</div>' +
@@ -237,7 +241,7 @@ export function renderStitchSalonDetail({ salon, gallery, activeIdx, menuService
         '<section>' +
           '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">' +
             '<h1 style="margin:0;font-family:var(--serif);font-size:28px;line-height:1.12;font-weight:600">' + esc(salon.name) + '</h1>' +
-            '<span class="st-sage-pill st-tabular" style="flex-shrink:0">' + esc(salon.rating || '4.9') + '★ (' + esc(salon.reviews || 120) + ')</span>' +
+            '<span class="st-sage-pill st-tabular" style="flex-shrink:0">' + esc(salon.rating || '4.9') + '★' + (Number(salon.reviews || 0) > 0 ? ' (' + esc(salon.reviews) + ')' : '') + '</span>' +
           '</div>' +
           '<p class="st-tabular" style="margin:6px 0 4px;font-size:13px;color:var(--st-ink-2)">' + locLine + '</p>' +
           (salon.about ? '<p style="margin:0;font-size:12.5px;color:var(--st-ink-2);line-height:1.5">' + esc(salon.about) + '</p>' : '') +
@@ -327,7 +331,7 @@ export function renderStitchProductDetail({ product, state, userCity, discountPc
             (Number(product.old) > Number(product.price) ? '<s class="st-tabular" style="font-size:13.5px;color:var(--st-ink-muted)">' + money(product.old) + '</s>' : '') +
             (discountPct > 0 ? '<span class="st-sage-pill" style="background:var(--st-accent-soft);color:var(--st-ink)">' + discountPct + '% off</span>' : '') +
           '</div>' +
-          '<small class="st-tabular" style="display:block;margin-top:4px;font-size:12px;color:var(--st-ink-2)">' + esc(product.rating || '4.8') + '★ (' + esc(product.reviews || 86) + ' verified reviews)</small>' +
+          '<small class="st-tabular" style="display:block;margin-top:4px;font-size:12px;color:var(--st-ink-2)">' + esc(product.rating || '4.8') + '★' + (Number(product.reviews || 0) > 0 ? ' (' + esc(product.reviews) + ' verified reviews)' : '') + '</small>' +
         '</section>' +
 
         '<div class="st-row-card" style="justify-content:space-between">' +
@@ -359,7 +363,7 @@ export function renderStitchProductDetail({ product, state, userCity, discountPc
           '<details open><summary>Details <span>▾</span></summary><div>' + esc(product.description || product.desc || 'Crafted for gentle, luminous daily care across Indian skin & hair types.') + '</div></details>' +
           (product.ingredients ? '<details open><summary>Key Ingredients <span>▾</span></summary><div>' + esc(product.ingredients) + '</div></details>' : '') +
           '<details><summary>Delivery to ' + esc(userCity) + ' (Express, Free) <span>▾</span></summary><div>Complimentary express delivery across Bengaluru, Mumbai &amp; Delhi with 7-day return protection.</div></details>' +
-          '<details><summary>Reviews (' + esc(product.reviews || 0) + ') <span>▾</span></summary><div>' + reviewsHtml + '</div></details>' +
+          '<details><summary>' + (Number(product.reviews || 0) > 0 ? 'Reviews (' + esc(product.reviews) + ')' : 'Reviews') + ' <span>▾</span></summary><div>' + reviewsHtml + '</div></details>' +
         '</section>' +
       '</div>' +
 
@@ -451,7 +455,7 @@ export function renderStitchCart({ entries, state, subtotal, shipping = 0, disco
   );
 }
 
-export function renderStitchCheckout({ entries, state, subtotal, shipping = 0, discount, walletDeduction, total, money, icon, esc }) {
+export function renderStitchCheckout({ entries, state, subtotal, shipping = 0, discount, walletDeduction, total, resError = null, resLoading = false, money, icon, esc }) {
   const addresses = state.addresses || [];
   const selectedIdx = Number(state.selectedCheckoutAddressIdx || 0);
   const payModes = [
@@ -468,6 +472,12 @@ export function renderStitchCheckout({ entries, state, subtotal, shipping = 0, d
       '</header>' +
 
       '<div class="st-body">' +
+        (resLoading
+          ? '<div class="st-city-notice" role="status"><p>Checking live seller availability &amp; shipping…</p></div>'
+          : '') +
+        (resError
+          ? '<div class="st-city-notice" role="alert"><p><strong>Inventory check issue:</strong> ' + esc(resError) + '</p></div>'
+          : '') +
         (state.paymentNotice
           ? '<div class="st-city-notice" role="alert"><p><strong>' + esc(state.paymentNotice.title) + ':</strong> ' + esc(state.paymentNotice.message) + '</p></div>'
           : '') +
@@ -511,7 +521,7 @@ export function renderStitchCheckout({ entries, state, subtotal, shipping = 0, d
 
       '<footer class="st-sticky-cta">' +
         '<strong class="st-tabular" style="font-size:18px">' + money(total) + '</strong>' +
-        '<button type="button" class="st-primary-btn" style="flex:1;height:46px;font-size:14px" data-action="place-order"' + (state.checkoutBusy ? ' disabled' : '') + '>' +
+        '<button type="button" class="st-primary-btn" style="flex:1;height:46px;font-size:14px" data-action="place-order"' + (state.checkoutBusy || resLoading || Boolean(resError) ? ' disabled aria-disabled="true"' : '') + '>' +
           (state.checkoutBusy ? 'Processing…' : (state.checkoutPayment === 'Cash on delivery' ? 'Place COD Order · ' + money(total) : 'Pay ' + money(total) + ' via ' + esc(state.checkoutPayment || 'UPI'))) +
         '</button>' +
       '</footer>' +

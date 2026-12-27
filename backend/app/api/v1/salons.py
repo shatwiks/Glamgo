@@ -2,9 +2,11 @@ import math
 import re
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 from backend.app.core.database import get_db
 from backend.app.models.catalog import Salon, SalonStaff
+from backend.app.models.review import Review
 from backend.app.schemas.catalog import SalonResponse, SalonCreate, SalonStaffResponse
 from backend.app.services.cache_service import cache_service
 from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
@@ -32,10 +34,21 @@ def _parse_distance_km(raw_distance: Optional[str]) -> Optional[float]:
     return float(m.group(1)) if m else None
 
 
+def _load_salon_review_stats(db: Session, salon_id: Optional[str] = None) -> dict[str, tuple[int, float]]:
+    q = db.query(Review.item_id, func.count(Review.id), func.avg(Review.rating)).filter(
+        func.lower(Review.item_type) == "salon"
+    )
+    if salon_id is not None:
+        q = q.filter(Review.item_id == salon_id)
+    rows = q.group_by(Review.item_id).all()
+    return {str(iid): (int(cnt), round(float(avg), 1)) for iid, cnt, avg in rows if iid is not None}
+
+
 def format_salon(
     s: Salon,
     user_lat: Optional[float] = None,
     user_lng: Optional[float] = None,
+    review_stats: Optional[dict[str, tuple[int, float]]] = None,
 ) -> dict:
     services = [x.strip() for x in s.services_list.split(",") if x.strip()] if s.services_list else []
     staff = [
@@ -77,6 +90,10 @@ def format_salon(
         is_far = distance_km > NEAR_SALON_RADIUS_KM
         distance_display = f"{distance_km:.1f} km away"
 
+    stat = review_stats.get(str(s.id)) if review_stats is not None else None
+    live_count = stat[0] if stat is not None else (0 if review_stats is not None else int(s.reviews or 0))
+    live_rating = stat[1] if (stat is not None and stat[0] > 0) else s.rating
+
     return {
         "audience": s.audience,
         "id": s.id,
@@ -88,8 +105,8 @@ def format_salon(
         "distance": distance_display,
         "distance_km": distance_km,
         "is_far": is_far,
-        "rating": s.rating,
-        "reviews": s.reviews,
+        "rating": live_rating,
+        "reviews": live_count,
         "price": s.price,
         "img": s.img,
         "tag": s.tag or "Popular",
@@ -120,11 +137,17 @@ def get_salons(
 
     has_coords = lat is not None and lng is not None
     salons = db.query(Salon).options(selectinload(Salon.staff), selectinload(Salon.menu_services)).all()
+    review_stats = _load_salon_review_stats(db)
     res = []
     for s in salons:
         if is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about):
             continue
-        data = format_salon(s, user_lat=lat if has_coords else None, user_lng=lng if has_coords else None)
+        data = format_salon(
+            s,
+            user_lat=lat if has_coords else None,
+            user_lng=lng if has_coords else None,
+            review_stats=review_stats,
+        )
         if audience:
             aud = audience.strip().lower()
             item_aud = (data.get("audience") or "unspecified").lower()
@@ -174,7 +197,8 @@ def get_salon(salon_id: str, db: Session = Depends(get_db)):
     salon = db.query(Salon).options(selectinload(Salon.staff), selectinload(Salon.menu_services)).filter(Salon.id == salon_id).first()
     if not salon:
         raise HTTPException(status_code=404, detail="Salon not found")
-    return format_salon(salon)
+    review_stats = _load_salon_review_stats(db, salon_id=salon.id)
+    return format_salon(salon, review_stats=review_stats)
 
 
 @router.post("/", response_model=SalonResponse)

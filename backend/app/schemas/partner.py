@@ -158,6 +158,172 @@ class SalonRegistrationPayload(BaseModel):
         return self
 
 
+# ---------------------------------------------------------------------------
+# Specialist (At-Home Beauty Professional) 6-Section Onboarding
+# ---------------------------------------------------------------------------
+
+class SpecialistPersonalKyc(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    mobile: str = Field(..., min_length=8, max_length=25)
+    email: str = Field(..., min_length=5, max_length=160)
+    gender: Literal["Female", "Male", "Non-binary / Prefer not to say"] = "Female"
+    profile_photo: UploadedFileRef
+    govt_id_type: Literal["Aadhaar", "PAN", "Aadhaar / PAN"] = "Aadhaar"
+    govt_id_proof: List[UploadedFileRef] = Field(..., min_length=1)
+    address: str = Field(..., min_length=5, max_length=400)
+    city: str = Field("Bengaluru", min_length=2, max_length=100)
+    pin_code: str = Field(..., min_length=4, max_length=12)
+
+    @field_validator("email")
+    @classmethod
+    def validate_specialist_email(cls, v: str) -> str:
+        val = (v or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
+            raise ValueError("Please provide a valid email address.")
+        return val
+
+
+class SpecialistSkillsExperience(BaseModel):
+    audience: Literal["women", "men", "unisex"] = "women"
+    categories: List[str] = Field(..., min_length=1)
+    experience_years: str = Field(..., min_length=1, max_length=60)
+    bio: str = Field(..., min_length=10, max_length=1500)
+    visit_fee: float = Field(..., gt=0)
+    certificates: List[UploadedFileRef] = Field(default_factory=list)
+
+
+class SpecialistAvailabilityAreas(BaseModel):
+    city: str = Field("Bengaluru", min_length=2, max_length=100)
+    service_areas: str = Field(..., min_length=3, max_length=500)
+    working_days: List[str] = Field(..., min_length=1)
+    working_hours: str = Field(..., min_length=3, max_length=120)
+    own_conveyance: bool = True
+
+
+class SpecialistKitPortfolio(BaseModel):
+    owns_kit: bool = True
+    product_brands: str = Field(..., min_length=2, max_length=600)
+    portfolio_photos: List[UploadedFileRef] = Field(default_factory=list)
+    instagram_url: Optional[str] = Field("", max_length=300)
+
+
+class SpecialistRegistrationPayload(BaseModel):
+    personal_kyc: SpecialistPersonalKyc
+    skills_experience: SpecialistSkillsExperience
+    availability_areas: SpecialistAvailabilityAreas
+    kit_portfolio: SpecialistKitPortfolio
+    payment_details: SalonPaymentDetails
+    hygiene_agreement: bool
+
+    @field_validator("hygiene_agreement")
+    @classmethod
+    def require_hygiene_agreement(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("Please agree to the GlamGo Hygiene & Doorstep Safety Pledge.")
+        return v
+
+
+# ---------------------------------------------------------------------------
+# Product Seller (Beauty Brand / Authorised Distributor) 6-Section Onboarding
+# ---------------------------------------------------------------------------
+
+class SellerBusinessOwner(BaseModel):
+    brand_name: str = Field(..., min_length=2, max_length=160)
+    legal_business_name: str = Field(..., min_length=2, max_length=180)
+    business_type: Literal[
+        "Sole Proprietorship",
+        "Partnership / LLP",
+        "Private Limited",
+        "Individual Creator",
+    ] = "Sole Proprietorship"
+    contact_name: str = Field(..., min_length=2, max_length=120)
+    mobile: str = Field(..., min_length=8, max_length=25)
+    email: str = Field(..., min_length=5, max_length=160)
+    brand_logo: UploadedFileRef
+    owner_id_proof: List[UploadedFileRef] = Field(..., min_length=1)
+
+    @field_validator("email")
+    @classmethod
+    def validate_seller_email(cls, v: str) -> str:
+        val = (v or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", val):
+            raise ValueError("Please provide a valid business email address.")
+        return val
+
+
+class SellerTaxAuthenticity(BaseModel):
+    pan_number: str = Field(..., min_length=10, max_length=10)
+    gstin: Optional[str] = Field("", max_length=32)
+    gst_certificate: List[UploadedFileRef] = Field(default_factory=list)
+    seller_type: Literal["Brand Owner", "Authorised Distributor"] = "Brand Owner"
+    brand_auth_docs: List[UploadedFileRef] = Field(default_factory=list)
+    trademark_or_license_docs: List[UploadedFileRef] = Field(default_factory=list)
+
+    @field_validator("pan_number")
+    @classmethod
+    def validate_pan(cls, v: str) -> str:
+        clean = re.sub(r"\s+", "", v or "").upper()
+        if not re.match(r"^[A-Z]{5}[0-9]{4}[A-Z]$", clean):
+            raise ValueError("PAN must be 10 characters (e.g. ABCDE1234F).")
+        return clean
+
+    @model_validator(mode="after")
+    def require_distributor_auth(self):
+        if self.seller_type == "Authorised Distributor" and len(self.brand_auth_docs or []) < 1:
+            raise ValueError("Authorised Distributors must upload at least one Brand Authorisation Letter.")
+        return self
+
+
+class SellerWarehousePickup(BaseModel):
+    address: str = Field(..., min_length=5, max_length=500)
+    city: str = Field(..., min_length=2, max_length=100)
+    state: str = Field(..., min_length=2, max_length=100)
+    pin_code: str = Field(..., min_length=4, max_length=12)
+    pickup_contact_name: str = Field(..., min_length=2, max_length=120)
+    pickup_contact_phone: str = Field(..., min_length=8, max_length=25)
+    pan_india_shipping: bool = True
+
+
+class SellerCatalogOps(BaseModel):
+    categories: List[str] = Field(..., min_length=1)
+    audience: Literal["women", "men", "unisex"] = "unisex"
+    approx_skus: str = Field(..., min_length=1, max_length=40)
+    avg_price: float = Field(..., gt=0)
+    dispatch_lead_time: Literal["Same day", "24 hours", "48 hours"] = "24 hours"
+    sample_photos: List[UploadedFileRef] = Field(default_factory=list)
+    website_or_instagram: Optional[str] = Field("", max_length=300)
+
+
+class SellerPolicies(BaseModel):
+    min_shelf_life: str = Field(..., min_length=2, max_length=80)
+    accept_7day_returns: bool
+    shipping_mode: Literal["GlamGo Courier Pickup", "Self-Ship with Tracking"] = "GlamGo Courier Pickup"
+
+    @field_validator("accept_7day_returns")
+    @classmethod
+    def require_return_policy(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("Sellers must accept the GlamGo 7-day escrow return & replacement policy.")
+        return v
+
+
+class SellerRegistrationPayload(BaseModel):
+    business_owner: SellerBusinessOwner
+    tax_authenticity: SellerTaxAuthenticity
+    warehouse_pickup: SellerWarehousePickup
+    catalog_ops: SellerCatalogOps
+    policies: SellerPolicies
+    payment_details: SalonPaymentDetails
+    authenticity_agreement: bool
+
+    @field_validator("authenticity_agreement")
+    @classmethod
+    def require_authenticity_agreement(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("Please agree to the 100% Authentic Products Pledge.")
+        return v
+
+
 class PartnerProfileUpdate(BaseModel):
     name: str
     email: str
@@ -195,6 +361,8 @@ class PartnerApplicationCreate(BaseModel):
     documents: Optional[List[str]] = []
     portfolio_links: Optional[List[str]] = []
     salon_application: Optional[SalonRegistrationPayload] = None
+    specialist_application: Optional[SpecialistRegistrationPayload] = None
+    seller_application: Optional[SellerRegistrationPayload] = None
 
 
 class AvailabilityToggle(BaseModel):

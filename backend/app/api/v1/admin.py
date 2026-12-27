@@ -11,7 +11,7 @@ from sqlalchemy import func
 from backend.app.core.database import get_db
 from backend.app.api.deps import require_admin
 from backend.app.models.user import User, UserRole, Notification
-from backend.app.models.catalog import Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
+from backend.app.models.catalog import Availability, Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
 from backend.app.models.booking import Booking, BookingStatus
 from backend.app.models.order import Order, OrderStatus, OrderItem
 from backend.app.models.commerce import SellerListing, SubOrderStatus
@@ -414,22 +414,56 @@ def approve_partner_draft(
                     workspace_label = "Specialist Studio"
                     existing_pro = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == user.id).first()
                     if not existing_pro:
-                        pro = ProfessionalProfile(
-                            user_id=user.id,
-                            name=user.full_name,
-                            city=parsed_city,
-                            area=parsed_area,
-                            lat=city_lat,
-                            lng=city_lng,
-                            specialty="Beauty Specialist",
-                            experience="Certified Specialist",
-                            price=float(draft.price or 1500.0),
-                            rating=5.0,
-                            reviews=1,
-                            img="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=500&auto=format&fit=crop&q=80",
-                            is_verified=True
-                        )
-                        db.add(pro)
+                        app_data = _parse_draft_app_data(draft)
+                        if app_data and (app_data.get("personal_kyc") or app_data.get("skills_experience")):
+                            p_kyc = app_data.get("personal_kyc") or {}
+                            p_skills = app_data.get("skills_experience") or {}
+                            p_avail = app_data.get("availability_areas") or {}
+                            raw_city = (p_avail.get("city") or p_kyc.get("city") or "Bengaluru").strip()
+                            pro_city, pro_default_area, pro_lat, pro_lng = _parse_partner_city_coords(
+                                f"City: {raw_city}"
+                            )
+                            pro_cats = [str(c).strip() for c in (p_skills.get("categories") or []) if str(c).strip()]
+                            photo_obj = p_kyc.get("profile_photo") or {}
+                            pro_img = (photo_obj.get("url") if isinstance(photo_obj, dict) else None) or "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=500&auto=format&fit=crop&q=80"
+                            pro = ProfessionalProfile(
+                                user_id=user.id,
+                                audience=p_skills.get("audience") or "women",
+                                name=(p_kyc.get("full_name") or draft.name or user.full_name).strip(),
+                                city=pro_city,
+                                area=(p_avail.get("service_areas") or pro_default_area).strip()[:255],
+                                lat=pro_lat,
+                                lng=pro_lng,
+                                specialty=", ".join(pro_cats) or "Beauty Specialist",
+                                experience=(p_skills.get("experience_years") or "Certified Specialist").strip(),
+                                price=float(p_skills.get("visit_fee") or draft.price or 799.0),
+                                rating=5.0,
+                                reviews=0,
+                                img=pro_img,
+                                is_verified=True
+                            )
+                            db.add(pro)
+                            working_days = [str(d).strip() for d in (p_avail.get("working_days") or []) if str(d).strip()]
+                            if working_days and not db.query(Availability).filter(Availability.user_id == user.id).first():
+                                for wday in working_days:
+                                    db.add(Availability(user_id=user.id, day=wday, is_available=True))
+                        else:
+                            pro = ProfessionalProfile(
+                                user_id=user.id,
+                                name=user.full_name,
+                                city=parsed_city,
+                                area=parsed_area,
+                                lat=city_lat,
+                                lng=city_lng,
+                                specialty="Beauty Specialist",
+                                experience="Certified Specialist",
+                                price=float(draft.price or 1500.0),
+                                rating=5.0,
+                                reviews=0,
+                                img="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=500&auto=format&fit=crop&q=80",
+                                is_verified=True
+                            )
+                            db.add(pro)
                 elif "salon" in role_lower:
                     if user.role != UserRole.ADMIN:
                         user.role = UserRole.SALON_OWNER

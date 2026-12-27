@@ -87,6 +87,10 @@ PUBLIC_UPLOAD_CATEGORIES = {
     "walkthrough_video",
     "staff_photo",
     "service_menu_doc",
+    "specialist_photo",
+    "specialist_portfolio",
+    "seller_logo",
+    "seller_catalog_sample",
 }
 MAX_DOC_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_BYTES = 25 * 1024 * 1024
@@ -140,6 +144,45 @@ def _collect_salon_upload_ids(salon_app) -> List[str]:
     for ref in (salon_app.payment_details.bank_proof or []):
         ids.append(ref.id)
     return list(dict.fromkeys([x for x in ids if x]))
+
+
+def _collect_specialist_upload_ids(spec_app) -> List[str]:
+    ids: List[str] = [spec_app.personal_kyc.profile_photo.id]
+    for ref in (
+        list(spec_app.personal_kyc.govt_id_proof or [])
+        + list(spec_app.skills_experience.certificates or [])
+        + list(spec_app.kit_portfolio.portfolio_photos or [])
+        + list(spec_app.payment_details.bank_proof or [])
+    ):
+        ids.append(ref.id)
+    return list(dict.fromkeys([x for x in ids if x]))
+
+
+def _collect_seller_upload_ids(seller_app) -> List[str]:
+    ids: List[str] = [seller_app.business_owner.brand_logo.id]
+    for ref in (
+        list(seller_app.business_owner.owner_id_proof or [])
+        + list(seller_app.tax_authenticity.gst_certificate or [])
+        + list(seller_app.tax_authenticity.brand_auth_docs or [])
+        + list(seller_app.tax_authenticity.trademark_or_license_docs or [])
+        + list(seller_app.catalog_ops.sample_photos or [])
+        + list(seller_app.payment_details.bank_proof or [])
+    ):
+        ids.append(ref.id)
+    return list(dict.fromkeys([x for x in ids if x]))
+
+
+def _verify_upload_ownership(db: Session, user_id: int, ref_ids: List[str]) -> None:
+    if not ref_ids:
+        return
+    owned_rows = db.query(PartnerUpload.id, PartnerUpload.user_id).filter(PartnerUpload.id.in_(ref_ids)).all()
+    owned_map = {row_id: owner_uid for row_id, owner_uid in owned_rows}
+    invalid_ids = [rid for rid in ref_ids if owned_map.get(rid) != user_id]
+    if invalid_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="One or more uploaded documents or photos could not be verified for your account.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -528,16 +571,7 @@ def apply_for_partner(
                 detail="Salon Owner registration requires all required salon onboarding sections (owner details, salon info, media, services, staff, products, facilities, policies, and payment details).",
             )
         salon_app = app_in.salon_application
-        ref_ids = _collect_salon_upload_ids(salon_app)
-        if ref_ids:
-            owned_rows = db.query(PartnerUpload.id, PartnerUpload.user_id).filter(PartnerUpload.id.in_(ref_ids)).all()
-            owned_map = {row_id: owner_uid for row_id, owner_uid in owned_rows}
-            invalid_ids = [rid for rid in ref_ids if owned_map.get(rid) != user.id]
-            if invalid_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="One or more uploaded documents or photos could not be verified for your account.",
-                )
+        _verify_upload_ownership(db, user.id, _collect_salon_upload_ids(salon_app))
 
         svc_prices = [float(s.price) for s in salon_app.services_pricing.services if s.price > 0]
         draft_name = salon_app.salon_info.salon_name.strip()
@@ -556,6 +590,47 @@ def apply_for_partner(
             f"Staff: {len(salon_app.staff_details.staff)} | "
             f"Facilities: {facilities_summary or 'Standard'} | "
             f"Walk-in: {salon_app.booking_policies.walkin_availability.strip()}]"
+        )
+    elif target_role == UserRole.PROFESSIONAL and app_in.specialist_application is not None:
+        spec_app = app_in.specialist_application
+        _verify_upload_ownership(db, user.id, _collect_specialist_upload_ids(spec_app))
+
+        draft_name = spec_app.personal_kyc.full_name.strip()
+        draft_price = float(spec_app.skills_experience.visit_fee)
+        application_data_json = json.dumps(spec_app.model_dump())
+
+        cats_str = ", ".join(spec_app.skills_experience.categories)
+        days_str = ", ".join(spec_app.availability_areas.working_days)
+        kit_str = "Own sealed kit" if spec_app.kit_portfolio.owns_kit else "Needs kit support"
+        full_desc = (
+            f"{spec_app.skills_experience.bio.strip()} "
+            f"[City: {spec_app.availability_areas.city.strip()} | "
+            f"Areas: {spec_app.availability_areas.service_areas.strip()} | "
+            f"Categories: {cats_str} | "
+            f"Experience: {spec_app.skills_experience.experience_years.strip()} | "
+            f"Days: {days_str} | "
+            f"Hours: {spec_app.availability_areas.working_hours.strip()} | "
+            f"Kit: {kit_str}]"
+        )
+    elif target_role == UserRole.SELLER and app_in.seller_application is not None:
+        seller_app = app_in.seller_application
+        _verify_upload_ownership(db, user.id, _collect_seller_upload_ids(seller_app))
+
+        draft_name = seller_app.business_owner.brand_name.strip()
+        draft_price = float(seller_app.catalog_ops.avg_price)
+        application_data_json = json.dumps(seller_app.model_dump())
+
+        cats_str = ", ".join(seller_app.catalog_ops.categories)
+        gst_str = (seller_app.tax_authenticity.gstin or "Unregistered / Exempt").strip()
+        full_desc = (
+            f"{seller_app.business_owner.legal_business_name.strip()} ({seller_app.tax_authenticity.seller_type}) "
+            f"[PAN: {seller_app.tax_authenticity.pan_number} | "
+            f"GSTIN: {gst_str} | "
+            f"Warehouse: {seller_app.warehouse_pickup.city.strip()}, {seller_app.warehouse_pickup.state.strip()} {seller_app.warehouse_pickup.pin_code.strip()} | "
+            f"Categories: {cats_str} | "
+            f"SKUs: {seller_app.catalog_ops.approx_skus.strip()} | "
+            f"Dispatch: {seller_app.catalog_ops.dispatch_lead_time} | "
+            f"Shipping: {seller_app.policies.shipping_mode}]"
         )
     else:
         # Encode documents and portfolio references into description payload

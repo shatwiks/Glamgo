@@ -1,14 +1,26 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 from backend.app.core.database import get_db
 from backend.app.models.catalog import Service
+from backend.app.models.review import Review
 from backend.app.schemas.catalog import ServiceResponse, ServiceCreate
 from backend.app.services.cache_service import cache_service
 from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
 from backend.app.api.deps import require_partner
 
 router = APIRouter()
+
+
+def _load_service_review_stats(db: Session, service_id: Optional[str] = None) -> dict[str, tuple[int, float]]:
+    q = db.query(Review.item_id, func.count(Review.id), func.avg(Review.rating)).filter(
+        func.lower(Review.item_type) == "service"
+    )
+    if service_id is not None:
+        q = q.filter(Review.item_id == service_id)
+    rows = q.group_by(Review.item_id).all()
+    return {str(iid): (int(cnt), round(float(avg), 1)) for iid, cnt, avg in rows if iid is not None}
 
 
 @router.get("/", response_model=List[ServiceResponse])
@@ -45,11 +57,17 @@ def get_services(
     if city and city.strip():
         q = q.filter(Service.service_cities.ilike(f"%{city.strip()}%"))
 
-    result = [
-        ServiceResponse.model_validate(s).model_dump()
-        for s in q.all()
-        if not is_known_test_catalog_entry(kind="service", item_id=s.id, name=s.name)
-    ]
+    review_stats = _load_service_review_stats(db)
+    result = []
+    for s in q.all():
+        if is_known_test_catalog_entry(kind="service", item_id=s.id, name=s.name):
+            continue
+        item = ServiceResponse.model_validate(s).model_dump()
+        stat = review_stats.get(str(s.id))
+        item["reviews"] = stat[0] if stat is not None else 0
+        if stat is not None and stat[0] > 0:
+            item["rating"] = stat[1]
+        result.append(item)
     cache_service.set(cache_key, result, ttl=300)
     return result
 
@@ -66,7 +84,12 @@ def get_service(service_id: str, db: Session = Depends(get_db)):
     service = db.query(Service).filter(Service.id == service_id).first()
     if not service:
         raise HTTPException(status_code=404, detail="Service not found")
-    return service
+    item = ServiceResponse.model_validate(service).model_dump()
+    stat = _load_service_review_stats(db, service_id=service.id).get(str(service.id))
+    item["reviews"] = stat[0] if stat is not None else 0
+    if stat is not None and stat[0] > 0:
+        item["rating"] = stat[1]
+    return item
 
 
 @router.post("/", response_model=ServiceResponse)

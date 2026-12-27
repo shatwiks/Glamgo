@@ -96,3 +96,17 @@ class Notification(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     user = relationship("User", back_populates="notifications")
+
+
+class WhatsAppLoginChallenge(Base):
+    __tablename__ = "whatsapp_login_challenges"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(String(64), unique=True, index=True, nullable=False)
+    code = Column(String(16), unique=True, index=True, nullable=False)
+    status = Column(String(20), nullable=False, default="pending")  # pending | verified | consumed
+    verified_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_phone = Column(String(50), nullable=True)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    verified_at = Column(DateTime, nullable=True)

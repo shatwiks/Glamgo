@@ -57,12 +57,18 @@ def _run_startup_housekeeping():
         if ensured_idx:
             logger.info("Ensured %d performance indexes.", len(ensured_idx))
         from backend.app.core.database import SessionLocal
-        from backend.app.services.catalog_hygiene import purge_known_test_catalog_entries
+        from backend.app.services.catalog_hygiene import (
+            purge_known_test_catalog_entries,
+            reconcile_live_catalog_integrity,
+        )
         hygiene_db = SessionLocal()
         try:
             purged = purge_known_test_catalog_entries(hygiene_db)
             if any(purged.values()):
                 logger.info("Purged known test catalog entries on startup: %s", purged)
+            reconciled = reconcile_live_catalog_integrity(hygiene_db)
+            if any(reconciled.values()):
+                logger.info("Reconciled live catalog integrity on startup: %s", reconciled)
         except Exception as hygiene_err:
             hygiene_db.rollback()
             logger.warning("Startup catalog hygiene skipped due to error: %s", hygiene_err)

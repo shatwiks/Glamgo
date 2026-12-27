@@ -183,11 +183,11 @@ class PushService:
                 )
                 .all()
             )
-            tokens = [
+            tokens = list(dict.fromkeys(
                 str(r[0]).strip()
                 for r in rows
                 if r and r[0] and str(r[0]).startswith(("ExponentPushToken[", "ExpoPushToken["))
-            ]
+            ))
             if not tokens:
                 return
             t = threading.Thread(

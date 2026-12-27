@@ -1,11 +1,14 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 from backend.app.api.deps import get_current_user, get_optional_current_user
+from backend.app.models.catalog import Product, Salon, Service
 from backend.app.models.user import User
 from backend.app.models.review import Review
 from backend.app.schemas.review import ReviewCreate, ReviewResponse
+from backend.app.services.cache_service import cache_service
 
 router = APIRouter()
 
@@ -33,6 +36,25 @@ def create_review(
     db.add(review)
     db.commit()
     db.refresh(review)
+
+    # Recompute & persist live review aggregates on the target catalog entity
+    norm_type = r_in.item_type.lower()
+    agg = (
+        db.query(func.count(Review.id), func.avg(Review.rating))
+        .filter(func.lower(Review.item_type) == norm_type, Review.item_id == r_in.item_id)
+        .first()
+    )
+    cnt = int(agg[0] or 0) if agg else 0
+    avg_rating = round(float(agg[1]), 1) if (agg and agg[1] is not None and cnt > 0) else None
+    model_cls = {"salon": Salon, "service": Service, "product": Product}.get(norm_type)
+    if model_cls is not None:
+        target = db.query(model_cls).filter(model_cls.id == r_in.item_id).first()
+        if target is not None:
+            target.reviews = cnt
+            if avg_rating is not None:
+                target.rating = avg_rating
+            db.commit()
+    cache_service.invalidate_catalog()
 
     return ReviewResponse(
         id=review.id,

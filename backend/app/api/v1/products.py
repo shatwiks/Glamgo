@@ -1,8 +1,10 @@
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
 from backend.app.core.database import get_db
 from backend.app.models.catalog import Product, ProductVariant
+from backend.app.models.review import Review
 from backend.app.schemas.catalog import ProductResponse, ProductCreate
 from backend.app.schemas.commerce import ProductOffersResponse
 from backend.app.services.commerce_service import CommerceService
@@ -13,7 +15,20 @@ from backend.app.api.deps import require_seller
 router = APIRouter()
 
 
-def format_product(p: Product) -> dict:
+def _load_product_review_stats(db: Session, product_id: Optional[str] = None) -> dict[str, tuple[int, float]]:
+    q = db.query(Review.item_id, func.count(Review.id), func.avg(Review.rating)).filter(
+        func.lower(Review.item_type) == "product"
+    )
+    if product_id is not None:
+        q = q.filter(Review.item_id == product_id)
+    rows = q.group_by(Review.item_id).all()
+    return {str(iid): (int(cnt), round(float(avg), 1)) for iid, cnt, avg in rows if iid is not None}
+
+
+def format_product(
+    p: Product,
+    review_stats: Optional[dict[str, tuple[int, float]]] = None,
+) -> dict:
     variants = list(p.variants or [])
     active_listings = sorted(
         [l for l in (getattr(p, "seller_listings", None) or []) if l.is_active],
@@ -40,6 +55,10 @@ def format_product(p: Product) -> dict:
         else max(0, int(p.stock or 0))
     )
 
+    stat = review_stats.get(str(p.id)) if review_stats is not None else None
+    live_count = stat[0] if stat is not None else (0 if review_stats is not None else int(p.reviews or 0))
+    live_rating = stat[1] if (stat is not None and stat[0] > 0) else p.rating
+
     return {
         "audience": p.audience,
         "id": p.id,
@@ -48,8 +67,8 @@ def format_product(p: Product) -> dict:
         "category": p.category,
         "price": p.price,
         "old": p.old or 0.0,
-        "rating": p.rating,
-        "reviews": p.reviews,
+        "rating": live_rating,
+        "reviews": live_count,
         "img": p.img,
         "tag": p.tag or "",
         "description": p.description,
@@ -111,8 +130,9 @@ def get_products(
         q = q.order_by(Product.reviews.desc())
 
     products = q.options(selectinload(Product.variants), selectinload(Product.seller_listings)).all()
+    review_stats = _load_product_review_stats(db)
     result = [
-        format_product(p)
+        format_product(p, review_stats=review_stats)
         for p in products
         if not is_known_test_catalog_entry(kind="product", item_id=p.id, name=p.name, brand=p.brand)
     ]
@@ -136,7 +156,8 @@ def get_product(product_id: str, db: Session = Depends(get_db)):
     )
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
-    return format_product(product)
+    review_stats = _load_product_review_stats(db, product_id=product.id)
+    return format_product(product, review_stats=review_stats)
 
 
 @router.post("/", response_model=ProductResponse)

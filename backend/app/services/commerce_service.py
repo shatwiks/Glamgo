@@ -618,6 +618,116 @@ class CommerceService:
         ).order_by(SellerListing.id.asc()).all()
 
     @staticmethod
+    def repair_missing_product_listings(
+        db: Session,
+        product: Product,
+        fallback_seller_id: Optional[int] = None,
+    ) -> List[SellerListing]:
+        """
+        Attempt strict reconciliation first; if an active in-stock product still has zero
+        active SellerListing rows due to legacy stock-sum drift (e.g. b2 stock=97 vs 50+50),
+        create canonical active listings capped to min(product.stock, sum_var) without
+        inventing stock.
+        """
+        if not product.is_active or int(product.stock or 0) <= 0:
+            return []
+
+        if not product.seller_id and fallback_seller_id:
+            product.seller_id = fallback_seller_id
+            db.flush()
+
+        listings = CommerceService.ensure_product_listings(db, product)
+        active = [l for l in listings if l.is_active]
+        if active:
+            return active
+
+        owner_seller_id = product.seller_id or fallback_seller_id
+        if not owner_seller_id:
+            return []
+
+        if float(product.price or 0.0) <= 0:
+            return []
+
+        variants = list(product.variants or [])
+        reserved_skus = {
+            row[0]
+            for row in db.query(SellerListing.sku).filter(SellerListing.seller_id == owner_seller_id).all()
+            if row[0]
+        }
+
+        if variants:
+            remaining_budget = max(0, int(product.stock or 0))
+            for idx, v in enumerate(variants, start=1):
+                v_raw = max(0, int(v.stock or 0))
+                allocated = min(v_raw, remaining_budget)
+                remaining_budget -= allocated
+                sku = CommerceService._allocate_unique_sku(
+                    db, owner_seller_id, f"GG-{product.id.upper()}-R{idx}", reserved_skus
+                )
+                new_listing = SellerListing(
+                    product_id=product.id,
+                    seller_id=owner_seller_id,
+                    variant_name=v.name,
+                    sku=sku,
+                    price=float(product.price),
+                    compare_at_price=float(product.old or 0.0),
+                    stock=allocated,
+                    is_active=True,
+                    condition="NEW",
+                    shipping_lead_time_days=2,
+                )
+                db.add(new_listing)
+                db.flush()
+                if allocated > 0:
+                    db.add(InventoryAuditLog(
+                        listing_id=new_listing.id,
+                        seller_id=owner_seller_id,
+                        action=StockAction.MANUAL_ADJUSTMENT,
+                        quantity_delta=allocated,
+                        balance_before=0,
+                        balance_after=allocated,
+                        reference_type="AUTO_REPAIR_LISTING",
+                        reference_id=f"product:{product.id}",
+                    ))
+        else:
+            qty = max(0, int(product.stock or 0))
+            sku = CommerceService._allocate_unique_sku(
+                db, owner_seller_id, f"GG-{product.id.upper()}-R0", reserved_skus
+            )
+            new_listing = SellerListing(
+                product_id=product.id,
+                seller_id=owner_seller_id,
+                variant_name="",
+                sku=sku,
+                price=float(product.price),
+                compare_at_price=float(product.old or 0.0),
+                stock=qty,
+                is_active=True,
+                condition="NEW",
+                shipping_lead_time_days=2,
+            )
+            db.add(new_listing)
+            db.flush()
+            if qty > 0:
+                db.add(InventoryAuditLog(
+                    listing_id=new_listing.id,
+                    seller_id=owner_seller_id,
+                    action=StockAction.MANUAL_ADJUSTMENT,
+                    quantity_delta=qty,
+                    balance_before=0,
+                    balance_after=qty,
+                    reference_type="AUTO_REPAIR_LISTING",
+                    reference_id=f"product:{product.id}",
+                ))
+
+        db.flush()
+        CommerceService.sync_product_stock(db, product.id)
+        return db.query(SellerListing).filter(
+            SellerListing.product_id == product.id,
+            SellerListing.is_active == True,
+        ).order_by(SellerListing.id.asc()).all()
+
+    @staticmethod
     def sync_product_stock(db: Session, product_id: str) -> int:
         """
         Synchronize derived Product.stock and ProductVariant.stock read models from active
@@ -918,6 +1028,45 @@ class CommerceService:
                     .order_by(SellerListing.price.asc(), SellerListing.id.asc())
                     .all()
                 )
+            if not candidates and product.is_active and int(product.stock or 0) > 0:
+                default_seller = None
+                if not product.seller_id:
+                    from backend.app.models.user import User, UserRole
+                    default_seller = (
+                        db.query(User)
+                        .filter(User.email == "seller@glamgo.com", User.is_active == True)
+                        .first()
+                    ) or (
+                        db.query(User)
+                        .filter(User.role == UserRole.SELLER, User.is_active == True)
+                        .order_by(User.id.asc())
+                        .first()
+                    )
+                CommerceService.repair_missing_product_listings(
+                    db, product, fallback_seller_id=default_seller.id if default_seller else None
+                )
+                db.flush()
+                candidates = (
+                    db.query(SellerListing)
+                    .filter(
+                        SellerListing.product_id == product.id,
+                        SellerListing.is_active == True,
+                        SellerListing.variant_name == resolved_var,
+                    )
+                    .order_by(SellerListing.price.asc(), SellerListing.id.asc())
+                    .all()
+                )
+                if not candidates:
+                    candidates = (
+                        db.query(SellerListing)
+                        .filter(
+                            SellerListing.product_id == product.id,
+                            SellerListing.is_active == True,
+                            SellerListing.variant_name == "",
+                        )
+                        .order_by(SellerListing.price.asc(), SellerListing.id.asc())
+                        .all()
+                    )
             if not candidates:
                 raise HTTPException(status_code=404, detail=f"No active seller listing for '{product.name}'.")
 

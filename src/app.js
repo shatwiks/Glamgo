@@ -58,10 +58,11 @@ import {
   apiGetMe,
   apiRequestPasswordReset,
   apiConfirmPasswordReset,
-  apiRequestMobileOtp,
-  apiVerifyMobileOtp,
   apiRequestEmailOtp,
   apiVerifyEmailOtp,
+  apiGetWhatsAppLoginConfig,
+  apiStartWhatsAppLogin,
+  apiPollWhatsAppLoginStatus,
   apiGetServices,
   apiGetProfessionals,
   apiGetCatalogSalons,
@@ -360,18 +361,20 @@ function enrichSalonWithDistance(s) {
   return { ...s, distanceKm: km, isFar: km == null ? null : km > NEAR_SALON_RADIUS_KM, distanceLabel: km == null ? '' : `${km.toFixed(1)} km away` };
 }
 function isServiceAvailableInCity(s, city) {
-  const c = String(city || '').trim().toLowerCase();
+  const c = normalizeCity(city || '').trim().toLowerCase();
   if (!c) return true;
+  if (c !== 'bengaluru') return false;
   if (Array.isArray(s?.cities) && s.cities.length) return s.cities.some(x => normalizeCity(x).toLowerCase() === c);
   if (s?.city) return normalizeCity(s.city).toLowerCase() === c;
-  return false;
+  return true;
 }
 function isProAvailableInCity(p, city) {
-  const c = String(city || '').trim().toLowerCase();
+  const c = normalizeCity(city || '').trim().toLowerCase();
   if (!c) return true;
+  if (c !== 'bengaluru') return false;
   if (p?.city) return normalizeCity(p.city).toLowerCase() === c;
   if (p?.area) return normalizeCity(p.area).toLowerCase() === c;
-  return false;
+  return true;
 }
 function nearestKnownCityForCoords(lat, lng) {
   const hubs = [
@@ -715,7 +718,7 @@ function formatFileSize(bytes) {
   return `${(b / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function renderUploadedChips(files, bucket, idx = null, readonly = false) {
+function renderUploadedChips(files, bucket, idx = null, readonly = false, formScope = 'salon') {
   const list = Array.isArray(files) ? files.filter(Boolean) : [];
   if (!list.length) return '';
   return '<div class="salon-file-list">' + list.map((f, fIdx) => {
@@ -727,23 +730,23 @@ function renderUploadedChips(files, bucket, idx = null, readonly = false) {
     return '<div class="salon-file-chip">' +
       thumb +
       '<div class="salon-file-meta"><button type="button" class="salon-file-open" data-action="open-partner-upload" data-id="' + esc(f.id) + '" title="Preview or download ' + esc(f.filename) + '">' + esc(f.filename) + '</button><small>' + esc(formatFileSize(f.size_bytes)) + '</small></div>' +
-      (!readonly ? '<button type="button" class="salon-file-remove" data-action="salon-reg-remove-file" data-bucket="' + esc(bucket) + '" data-idx="' + (idx === null ? '' : idx) + '" data-file-idx="' + fIdx + '" aria-label="Remove ' + esc(f.filename) + '">×</button>' : '') +
+      (!readonly ? '<button type="button" class="salon-file-remove" data-action="salon-reg-remove-file" data-form-scope="' + esc(formScope) + '" data-bucket="' + esc(bucket) + '" data-idx="' + (idx === null ? '' : idx) + '" data-file-idx="' + fIdx + '" aria-label="Remove ' + esc(f.filename) + '">×</button>' : '') +
     '</div>';
   }).join('') + '</div>';
 }
 
-function salonUploadControl({ label, bucket, multiple = false, accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp', hint = 'Accepted: PDF, DOC, DOCX, JPG, PNG, WEBP', required = false, idx = null, files = [], uploadingKey = '' }) {
+function salonUploadControl({ label, bucket, multiple = false, accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.webp', hint = 'Accepted: PDF, DOC, DOCX, JPG, PNG, WEBP', required = false, idx = null, files = [], uploadingKey = '', formScope = 'salon' }) {
   const key = idx === null ? bucket : `${bucket}:${idx}`;
   const isBusy = uploadingKey === key;
-  const inputId = 'salon-up-' + bucket + (idx === null ? '' : '-' + idx);
+  const inputId = formScope + '-up-' + bucket + (idx === null ? '' : '-' + idx);
   return '<div class="salon-upload-box">' +
     '<div class="salon-upload-head"><span>' + esc(label) + (required ? ' <em class="req-star">*</em>' : ' <span class="opt-note">(Optional)</span>') + '</span></div>' +
     '<label class="salon-upload-drop' + (isBusy ? ' is-uploading' : '') + '" for="' + esc(inputId) + '">' +
-      '<input id="' + esc(inputId) + '" class="salon-file-input" type="file" ' + (multiple ? 'multiple ' : '') + 'accept="' + esc(accept) + '" data-upload-bucket="' + esc(bucket) + '" data-upload-idx="' + (idx === null ? '' : idx) + '" data-upload-multiple="' + (multiple ? '1' : '0') + '">' +
+      '<input id="' + esc(inputId) + '" class="salon-file-input" type="file" ' + (multiple ? 'multiple ' : '') + 'accept="' + esc(accept) + '" data-upload-form="' + esc(formScope) + '" data-upload-bucket="' + esc(bucket) + '" data-upload-idx="' + (idx === null ? '' : idx) + '" data-upload-multiple="' + (multiple ? '1' : '0') + '">' +
       '<strong>' + (isBusy ? 'Uploading file…' : (multiple ? '+ Upload files (PDF / DOC / JPG)' : (files.length ? 'Replace uploaded file' : '+ Choose file (PDF / DOC / JPG)'))) + '</strong>' +
       '<small>' + esc(hint) + '</small>' +
     '</label>' +
-    renderUploadedChips(files, bucket, idx, false) +
+    renderUploadedChips(files, bucket, idx, false, formScope) +
   '</div>';
 }
 
@@ -933,6 +936,41 @@ function renderAdminSalonAppDetail(app) {
       '</button>'
     ).join('') + '</div>';
   };
+  const maskAcct = (acct) => acct ? '••••' + String(acct).slice(-4) : '—';
+
+  if (app.personal_kyc) {
+    const pk = app.personal_kyc || {};
+    const sk = app.skills_experience || {};
+    const av = app.availability_areas || {};
+    const kp = app.kit_portfolio || {};
+    const pd = app.payment_details || {};
+    return '<div class="admin-salon-review">' +
+      '<div><h5>1. Personal Details & KYC</h5><p><strong>' + esc(pk.full_name) + '</strong> (' + esc(pk.gender) + ') · ' + esc(pk.mobile) + ' · ' + esc(pk.email) + '<br>' + esc(pk.address) + ', ' + esc(pk.city) + ' ' + esc(pk.pin_code) + '<br>ID Type: ' + esc(pk.govt_id_type) + '</p>' + filesHtml(pk.profile_photo, 'No profile photo') + filesHtml(pk.govt_id_proof, 'No ID proof') + '</div>' +
+      '<div><h5>2. Skills & Experience</h5><p><strong>Audience:</strong> ' + esc(sk.audience) + ' · <strong>Fee:</strong> ' + money(sk.visit_fee || 0) + '<br><strong>Categories:</strong> ' + esc((sk.categories || []).join(', ')) + '<br><strong>Experience:</strong> ' + esc(sk.experience_years) + '<br>' + esc(sk.bio) + '</p>' + filesHtml(sk.certificates, 'No certificates uploaded') + '</div>' +
+      '<div><h5>3. Service Areas & Availability</h5><p><strong>City:</strong> ' + esc(av.city) + '<br><strong>Areas:</strong> ' + esc(av.service_areas) + '<br><strong>Days:</strong> ' + esc((av.working_days || []).join(', ')) + ' · <strong>Hours:</strong> ' + esc(av.working_hours) + '<br><strong>Own Conveyance:</strong> ' + (av.own_conveyance ? 'Yes' : 'No') + '</p></div>' +
+      '<div><h5>4. Kit & Portfolio</h5><p><strong>Sealed Kit:</strong> ' + (kp.owns_kit ? 'Yes' : 'Needs support') + '<br><strong>Brands:</strong> ' + esc(kp.product_brands) + '</p>' + filesHtml(kp.portfolio_photos, 'No portfolio photos uploaded') + (kp.instagram_url ? '<p style="margin-top:6px"><a href="' + esc(kp.instagram_url) + '" target="_blank" rel="noopener">Portfolio / Instagram ↗</a></p>' : '') + '</div>' +
+      '<div><h5>5. Bank & Payout Details</h5><p>Bank: ' + esc(pd.bank_name) + ' · Holder: ' + esc(pd.account_holder_name) + ' · Acct: ' + esc(maskAcct(pd.account_number)) + ' · IFSC: ' + esc(pd.ifsc_code) + (pd.upi_id ? ' · UPI: ' + esc(pd.upi_id) : '') + '</p>' + filesHtml(pd.bank_proof, 'No bank proof attached') + '</div>' +
+      '<div><h5>6. Hygiene & Safety Pledge</h5><p>' + (app.hygiene_agreement ? 'Accepted & Confirmed' : 'Not accepted') + '</p></div>' +
+    '</div>';
+  }
+
+  if (app.business_owner) {
+    const bo = app.business_owner || {};
+    const tx = app.tax_authenticity || {};
+    const wh = app.warehouse_pickup || {};
+    const co = app.catalog_ops || {};
+    const po = app.policies || {};
+    const pd = app.payment_details || {};
+    return '<div class="admin-salon-review">' +
+      '<div><h5>1. Business & Brand Owner</h5><p><strong>' + esc(bo.brand_name) + '</strong> (' + esc(bo.business_type) + ')<br>Legal: ' + esc(bo.legal_business_name) + '<br>Contact: ' + esc(bo.contact_name) + ' · ' + esc(bo.mobile) + ' · ' + esc(bo.email) + '</p>' + filesHtml(bo.brand_logo, 'No logo') + filesHtml(bo.owner_id_proof, 'No owner ID proof') + '</div>' +
+      '<div><h5>2. Tax & Brand Authenticity</h5><p><strong>PAN:</strong> ' + esc(tx.pan_number) + ' · <strong>GSTIN:</strong> ' + esc(tx.gstin || 'Not provided') + '<br><strong>Seller Type:</strong> ' + esc(tx.seller_type) + '</p>' + filesHtml([...(tx.gst_certificate || []), ...(tx.brand_auth_docs || []), ...(tx.trademark_or_license_docs || [])], 'No tax/auth docs uploaded') + '</div>' +
+      '<div><h5>3. Warehouse & Pickup Address</h5><p>' + esc(wh.address) + '<br>' + esc(wh.city) + ', ' + esc(wh.state) + ' ' + esc(wh.pin_code) + '<br>Pickup: ' + esc(wh.pickup_contact_name) + ' (' + esc(wh.pickup_contact_phone) + ') · Pan-India: ' + (wh.pan_india_shipping ? 'Yes' : 'Regional') + '</p></div>' +
+      '<div><h5>4. Catalog & Operations</h5><p><strong>Categories:</strong> ' + esc((co.categories || []).join(', ')) + ' (' + esc(co.audience) + ')<br><strong>SKUs:</strong> ' + esc(co.approx_skus) + ' · <strong>Avg Price:</strong> ' + money(co.avg_price || 0) + ' · <strong>Dispatch:</strong> ' + esc(co.dispatch_lead_time) + '</p>' + filesHtml(co.sample_photos, 'No sample photos uploaded') + (co.website_or_instagram ? '<p style="margin-top:6px"><a href="' + esc(co.website_or_instagram) + '" target="_blank" rel="noopener">Store / Instagram ↗</a></p>' : '') + '</div>' +
+      '<div><h5>5. Return, Shelf-Life & Authenticity</h5><p><strong>Min Shelf Life:</strong> ' + esc(po.min_shelf_life) + '<br><strong>Shipping:</strong> ' + esc(po.shipping_mode) + '<br><strong>7-Day Returns:</strong> ' + (po.accept_7day_returns ? 'Accepted' : 'No') + ' · <strong>Authenticity Pledge:</strong> ' + (app.authenticity_agreement ? 'Accepted' : 'No') + '</p></div>' +
+      '<div><h5>6. Bank & Payout Details</h5><p>Bank: ' + esc(pd.bank_name) + ' · Holder: ' + esc(pd.account_holder_name) + ' · Acct: ' + esc(maskAcct(pd.account_number)) + ' · IFSC: ' + esc(pd.ifsc_code) + (pd.upi_id ? ' · UPI: ' + esc(pd.upi_id) : '') + '</p>' + filesHtml(pd.bank_proof, 'No bank proof attached') + '</div>' +
+    '</div>';
+  }
+
   const od = app.owner_details || {};
   const bd = app.business_documents || {};
   const si = app.salon_info || {};
@@ -943,7 +981,7 @@ function renderAdminSalonAppDetail(app) {
   const fc = app.facilities || {};
   const bp = app.booking_policies || {};
   const pd = app.payment_details || {};
-  const maskedAcc = pd.account_number ? '••••' + String(pd.account_number).slice(-4) : '—';
+  const maskedAcc = maskAcct(pd.account_number);
 
   return '<div class="admin-salon-review">' +
     '<div><h5>1. Owner Details</h5><p>' + esc(od.full_name) + ' · ' + esc(od.mobile) + ' · ' + esc(od.email) + ' (' + esc(od.govt_id_type) + ')</p>' + filesHtml(od.govt_id_proof) + '</div>' +
@@ -962,6 +1000,358 @@ function renderAdminSalonAppDetail(app) {
     '<div><h5>9. Booking Policies</h5><p><strong>Slots:</strong> ' + esc(bp.available_slots) + '<br><strong>Walk-in:</strong> ' + esc(bp.walkin_availability) + '<br><strong>Policy:</strong> ' + esc(bp.cancellation_refund_policy) + '</p></div>' +
     '<div><h5>10. Payment Details</h5><p>Bank: ' + esc(pd.bank_name) + ' · Holder: ' + esc(pd.account_holder_name) + ' · Acct: ' + esc(maskedAcc) + ' · IFSC: ' + esc(pd.ifsc_code) + (pd.upi_id ? ' · UPI: ' + esc(pd.upi_id) : '') + '</p>' + filesHtml(pd.bank_proof, 'No bank proof attached') + '</div>' +
   '</div>';
+}
+
+const SPEC_CAT_OPTIONS = ['Skin', 'Hair', 'Makeup', 'Nails', 'Spa', 'Bridal', 'Mehndi', 'Grooming'];
+const WORKING_DAY_OPTIONS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const SELLER_CAT_OPTIONS = ['Skincare', 'Makeup', 'Haircare', 'Fragrance', 'Body Care', 'Grooming', 'Tools & Devices'];
+
+function createDefaultSpecialistRegState(user) {
+  return {
+    personal_kyc: {
+      full_name: user?.name || '',
+      mobile: user?.phone || '',
+      email: user?.email || '',
+      gender: 'Female',
+      profile_photo: null,
+      govt_id_type: 'Aadhaar',
+      govt_id_proof: [],
+      address: '',
+      city: 'Bengaluru',
+      pin_code: '',
+    },
+    skills_experience: {
+      audience: 'women',
+      categories: ['Skin'],
+      experience_years: '',
+      bio: '',
+      visit_fee: '799',
+      certificates: [],
+    },
+    availability_areas: {
+      city: 'Bengaluru',
+      service_areas: '',
+      working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+      working_hours: '10:00 AM - 7:00 PM',
+      own_conveyance: true,
+    },
+    kit_portfolio: {
+      owns_kit: true,
+      product_brands: '',
+      portfolio_photos: [],
+      instagram_url: '',
+    },
+    payment_details: {
+      bank_name: '',
+      account_holder_name: user?.name || '',
+      account_number: '',
+      ifsc_code: '',
+      upi_id: '',
+      bank_proof: [],
+    },
+    hygiene_agreement: false,
+    uploadingKey: '',
+    submitting: false,
+  };
+}
+
+function ensureSpecialistRegForm() {
+  if (!state.specialistRegForm) {
+    state.specialistRegForm = createDefaultSpecialistRegState(state.user);
+  }
+  return state.specialistRegForm;
+}
+
+function getSpecRegFilesAt(form, bucket) {
+  if (bucket === 'specialist_photo') return form.personal_kyc.profile_photo ? [form.personal_kyc.profile_photo] : [];
+  if (bucket === 'specialist_id_proof') return form.personal_kyc.govt_id_proof;
+  if (bucket === 'specialist_certificate') return form.skills_experience.certificates;
+  if (bucket === 'specialist_portfolio') return form.kit_portfolio.portfolio_photos;
+  if (bucket === 'bank_proof') return form.payment_details.bank_proof;
+  return [];
+}
+
+function setSpecRegFilesAt(form, bucket, files) {
+  if (bucket === 'specialist_photo') form.personal_kyc.profile_photo = files[0] || null;
+  else if (bucket === 'specialist_id_proof') form.personal_kyc.govt_id_proof = files;
+  else if (bucket === 'specialist_certificate') form.skills_experience.certificates = files;
+  else if (bucket === 'specialist_portfolio') form.kit_portfolio.portfolio_photos = files;
+  else if (bucket === 'bank_proof') form.payment_details.bank_proof = files;
+}
+
+function renderSpecialistRegistrationForm(form) {
+  const f = form;
+  const catSet = new Set(f.skills_experience.categories || []);
+  const daySet = new Set(f.availability_areas.working_days || []);
+  const sectionHead = (num, title, subtitle) =>
+    '<div class="salon-sec-head">' +
+      '<div><span class="salon-sec-num">SECTION ' + num + '</span><h4>' + esc(title) + '</h4>' + (subtitle ? '<p>' + esc(subtitle) + '</p>' : '') + '</div>' +
+      '<span class="salon-sec-pill is-required">REQUIRED</span>' +
+    '</div>';
+
+  return '<form id="specialist-registration-form" class="salon-reg-form" novalidate>' +
+    '<div class="salon-reg-stepper" aria-label="Specialist registration sections">' +
+      ['1. Personal & KYC','2. Skills & Fee','3. Service Areas','4. Kit & Portfolio','5. Bank & UPI','6. Hygiene Pledge']
+        .map(s => '<span class="salon-step-chip">' + esc(s) + '</span>').join('') +
+    '</div>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('01', 'Personal Details & KYC', 'Identity verification keeps doorstep customers safe and builds profile trust.') +
+      '<div class="form-grid">' +
+        '<label>Full legal name <em class="req-star">*</em><input data-spec-field="personal_kyc.full_name" required value="' + esc(f.personal_kyc.full_name) + '" placeholder="e.g. Ananya Rao"></label>' +
+        '<label>Mobile number <em class="req-star">*</em><input data-spec-field="personal_kyc.mobile" required value="' + esc(f.personal_kyc.mobile) + '" placeholder="+91 98765 43210"></label>' +
+        '<label>Email ID <em class="req-star">*</em><input type="email" data-spec-field="personal_kyc.email" required value="' + esc(f.personal_kyc.email) + '" placeholder="you@example.com"></label>' +
+        '<label>Gender <em class="req-star">*</em><select data-spec-field="personal_kyc.gender">' + ['Female', 'Male', 'Non-binary / Prefer not to say'].map(g => '<option value="' + esc(g) + '" ' + (f.personal_kyc.gender === g ? 'selected' : '') + '>' + esc(g) + '</option>').join('') + '</select></label>' +
+        '<label>Government ID type <em class="req-star">*</em><select data-spec-field="personal_kyc.govt_id_type">' + ['Aadhaar', 'PAN', 'Aadhaar / PAN'].map(t => '<option value="' + esc(t) + '" ' + (f.personal_kyc.govt_id_type === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>' +
+        '<label>PIN Code <em class="req-star">*</em><input data-spec-field="personal_kyc.pin_code" required maxlength="8" value="' + esc(f.personal_kyc.pin_code) + '" placeholder="560038"></label>' +
+        '<label>Base City <em class="req-star">*</em><input data-spec-field="personal_kyc.city" required value="' + esc(f.personal_kyc.city) + '" placeholder="Bengaluru"></label>' +
+        '<label style="grid-column:1/-1">Home / base address <em class="req-star">*</em><input data-spec-field="personal_kyc.address" required value="' + esc(f.personal_kyc.address) + '" placeholder="Street, apartment, landmark"></label>' +
+        salonUploadControl({ label: 'Clear Profile Photo (Public)', bucket: 'specialist_photo', formScope: 'specialist', multiple: false, required: true, files: f.personal_kyc.profile_photo ? [f.personal_kyc.profile_photo] : [], uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Government ID Proof (Private)', bucket: 'specialist_id_proof', formScope: 'specialist', multiple: true, required: true, files: f.personal_kyc.govt_id_proof, uploadingKey: f.uploadingKey }) +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('02', 'Skills & Experience', 'Select the disciplines you offer, your starting fee, and optional academy certificates.') +
+      '<div class="salon-amenity-grid" style="margin-bottom:12px">' +
+        SPEC_CAT_OPTIONS.map(c => '<button type="button" class="salon-amenity-pill' + (catSet.has(c) ? ' is-selected' : '') + '" data-action="spec-reg-toggle-cat" data-id="' + esc(c) + '">' + (catSet.has(c) ? '✓ ' : '+ ') + esc(c) + '</button>').join('') +
+      '</div>' +
+      '<div class="form-grid">' +
+        '<label>Clientele served <em class="req-star">*</em><select data-spec-field="skills_experience.audience">' + audienceOptions(f.skills_experience.audience) + '</select></label>' +
+        '<label>Years of experience <em class="req-star">*</em><input data-spec-field="skills_experience.experience_years" required value="' + esc(f.skills_experience.experience_years) + '" placeholder="e.g. 5 years"></label>' +
+        '<label>Starting doorstep visit fee (₹) <em class="req-star">*</em><input type="number" min="1" data-spec-field="skills_experience.visit_fee" required value="' + esc(f.skills_experience.visit_fee) + '" placeholder="799"></label>' +
+        '<label style="grid-column:1/-1">Bio & specialties <em class="req-star">*</em><textarea data-spec-field="skills_experience.bio" required rows="3" placeholder="Training, signature rituals & client experience (min 10 characters)...">' + esc(f.skills_experience.bio) + '</textarea></label>' +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Academy / Training Certificates', bucket: 'specialist_certificate', formScope: 'specialist', multiple: true, required: false, files: f.skills_experience.certificates, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('03', 'Service Areas & Availability', 'GlamGo at-home services are currently live in Bengaluru.') +
+      '<div class="form-grid">' +
+        '<label>Service city <em class="req-star">*</em><input data-spec-field="availability_areas.city" required value="' + esc(f.availability_areas.city) + '" placeholder="Bengaluru"></label>' +
+        '<label>Working hours <em class="req-star">*</em><input data-spec-field="availability_areas.working_hours" required value="' + esc(f.availability_areas.working_hours) + '" placeholder="10:00 AM - 7:00 PM"></label>' +
+        '<label style="grid-column:1/-1">Neighbourhoods / zones covered <em class="req-star">*</em><input data-spec-field="availability_areas.service_areas" required value="' + esc(f.availability_areas.service_areas) + '" placeholder="e.g. Indiranagar, Koramangala, HSR Layout, Whitefield"></label>' +
+      '</div>' +
+      '<div class="salon-amenity-grid" style="margin:12px 0">' +
+        WORKING_DAY_OPTIONS.map(d => '<button type="button" class="salon-amenity-pill' + (daySet.has(d) ? ' is-selected' : '') + '" data-action="spec-reg-toggle-day" data-id="' + esc(d) + '">' + (daySet.has(d) ? '✓ ' : '+ ') + esc(d) + '</button>').join('') +
+      '</div>' +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" data-spec-field="availability_areas.own_conveyance" ' + (f.availability_areas.own_conveyance ? 'checked' : '') + '> I have my own conveyance / travel setup</label>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('04', 'Kit & Portfolio', 'Tell customers about the sealed products you bring and showcase your work.') +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:12px"><input type="checkbox" data-spec-field="kit_portfolio.owns_kit" ' + (f.kit_portfolio.owns_kit ? 'checked' : '') + '> I carry my own sealed, single-use beauty kit</label>' +
+      '<div class="form-grid">' +
+        '<label style="grid-column:1/-1">Product brands used <em class="req-star">*</em><textarea data-spec-field="kit_portfolio.product_brands" required rows="2" placeholder="e.g. Dermalogica, O3+, MAC, Forest Essentials">' + esc(f.kit_portfolio.product_brands) + '</textarea></label>' +
+        '<label style="grid-column:1/-1">Instagram / portfolio URL <span class="opt-note">(Optional)</span><input data-spec-field="kit_portfolio.instagram_url" value="' + esc(f.kit_portfolio.instagram_url) + '" placeholder="https://instagram.com/yourwork"></label>' +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Portfolio Work Photos', bucket: 'specialist_portfolio', formScope: 'specialist', multiple: true, required: false, files: f.kit_portfolio.portfolio_photos, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('05', 'Payment & Payout Details', 'Settlement bank account details (IFSC validated).') +
+      '<div class="form-grid">' +
+        '<label>Bank name <em class="req-star">*</em><input data-spec-field="payment_details.bank_name" required value="' + esc(f.payment_details.bank_name) + '" placeholder="e.g. HDFC Bank"></label>' +
+        '<label>Account holder name <em class="req-star">*</em><input data-spec-field="payment_details.account_holder_name" required value="' + esc(f.payment_details.account_holder_name) + '" placeholder="As on bank passbook"></label>' +
+        '<label>Bank account number <em class="req-star">*</em><input data-spec-field="payment_details.account_number" required value="' + esc(f.payment_details.account_number) + '" autocomplete="off" placeholder="6 to 34 digits"></label>' +
+        '<label>IFSC code <em class="req-star">*</em><input data-spec-field="payment_details.ifsc_code" required maxlength="11" value="' + esc(f.payment_details.ifsc_code) + '" placeholder="e.g. HDFC0001234" style="text-transform:uppercase"></label>' +
+        '<label style="grid-column:1/-1">UPI ID <span class="opt-note">(Optional)</span><input data-spec-field="payment_details.upi_id" value="' + esc(f.payment_details.upi_id) + '" placeholder="name@upi"></label>' +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Cancelled Cheque / Passbook Proof', bucket: 'bank_proof', formScope: 'specialist', multiple: true, required: false, files: f.payment_details.bank_proof, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('06', 'Hygiene & Doorstep Safety Pledge', 'Confirm quality and arrival OTP standards before submitting.') +
+      '<label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600"><input type="checkbox" data-spec-field="hygiene_agreement" ' + (f.hygiene_agreement ? 'checked' : '') + '> I agree to carry sealed disposables, verify arrival OTP strictly with the customer, and uphold GlamGo doorstep safety standards. <em class="req-star">*</em></label>' +
+    '</section>' +
+
+    '<div class="salon-reg-submit-bar">' +
+      '<button class="btn btn-primary full" type="submit" ' + (f.submitting || f.uploadingKey ? 'disabled' : '') + '>' + (f.submitting ? 'Submitting Specialist Application…' : 'Submit Specialist Application ' + icon('arrow', 17)) + '</button>' +
+    '</div>' +
+  '</form>';
+}
+
+function createDefaultSellerRegState(user, defaultCity = 'Bengaluru') {
+  return {
+    business_owner: {
+      brand_name: '',
+      legal_business_name: '',
+      business_type: 'Sole Proprietorship',
+      contact_name: user?.name || '',
+      mobile: user?.phone || '',
+      email: user?.email || '',
+      brand_logo: null,
+      owner_id_proof: [],
+    },
+    tax_authenticity: {
+      pan_number: '',
+      gstin: '',
+      gst_certificate: [],
+      seller_type: 'Brand Owner',
+      brand_auth_docs: [],
+      trademark_or_license_docs: [],
+    },
+    warehouse_pickup: {
+      address: '',
+      city: defaultCity || 'Bengaluru',
+      state: 'Karnataka',
+      pin_code: '',
+      pickup_contact_name: user?.name || '',
+      pickup_contact_phone: user?.phone || '',
+      pan_india_shipping: true,
+    },
+    catalog_ops: {
+      categories: ['Skincare'],
+      audience: 'unisex',
+      approx_skus: '',
+      avg_price: '1200',
+      dispatch_lead_time: '24 hours',
+      sample_photos: [],
+      website_or_instagram: '',
+    },
+    policies: {
+      min_shelf_life: '12 months',
+      accept_7day_returns: true,
+      shipping_mode: 'GlamGo Courier Pickup',
+    },
+    payment_details: {
+      bank_name: '',
+      account_holder_name: user?.name || '',
+      account_number: '',
+      ifsc_code: '',
+      upi_id: '',
+      bank_proof: [],
+    },
+    authenticity_agreement: false,
+    uploadingKey: '',
+    submitting: false,
+  };
+}
+
+function ensureSellerRegForm() {
+  if (!state.sellerRegForm) {
+    state.sellerRegForm = createDefaultSellerRegState(state.user, currentLocationCity());
+  }
+  return state.sellerRegForm;
+}
+
+function getSellerRegFilesAt(form, bucket) {
+  if (bucket === 'seller_logo') return form.business_owner.brand_logo ? [form.business_owner.brand_logo] : [];
+  if (bucket === 'seller_id_proof') return form.business_owner.owner_id_proof;
+  if (bucket === 'seller_gst_cert') return form.tax_authenticity.gst_certificate;
+  if (bucket === 'seller_brand_auth') return form.tax_authenticity.brand_auth_docs;
+  if (bucket === 'seller_license') return form.tax_authenticity.trademark_or_license_docs;
+  if (bucket === 'seller_catalog_sample') return form.catalog_ops.sample_photos;
+  if (bucket === 'bank_proof') return form.payment_details.bank_proof;
+  return [];
+}
+
+function setSellerRegFilesAt(form, bucket, files) {
+  if (bucket === 'seller_logo') form.business_owner.brand_logo = files[0] || null;
+  else if (bucket === 'seller_id_proof') form.business_owner.owner_id_proof = files;
+  else if (bucket === 'seller_gst_cert') form.tax_authenticity.gst_certificate = files;
+  else if (bucket === 'seller_brand_auth') form.tax_authenticity.brand_auth_docs = files;
+  else if (bucket === 'seller_license') form.tax_authenticity.trademark_or_license_docs = files;
+  else if (bucket === 'seller_catalog_sample') form.catalog_ops.sample_photos = files;
+  else if (bucket === 'bank_proof') form.payment_details.bank_proof = files;
+}
+
+function renderSellerRegistrationForm(form) {
+  const f = form;
+  const catSet = new Set(f.catalog_ops.categories || []);
+  const isDistributor = f.tax_authenticity.seller_type === 'Authorised Distributor';
+  const sectionHead = (num, title, subtitle) =>
+    '<div class="salon-sec-head">' +
+      '<div><span class="salon-sec-num">SECTION ' + num + '</span><h4>' + esc(title) + '</h4>' + (subtitle ? '<p>' + esc(subtitle) + '</p>' : '') + '</div>' +
+      '<span class="salon-sec-pill is-required">REQUIRED</span>' +
+    '</div>';
+
+  return '<form id="seller-registration-form" class="salon-reg-form" novalidate>' +
+    '<div class="salon-reg-stepper" aria-label="Seller registration sections">' +
+      ['1. Brand & Owner','2. Tax & Auth','3. Warehouse','4. Catalog & Ops','5. Policies','6. Payouts']
+        .map(s => '<span class="salon-step-chip">' + esc(s) + '</span>').join('') +
+    '</div>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('01', 'Business & Brand Owner', 'Storefront details, legal entity, logo, and signatory ID proof.') +
+      '<div class="form-grid">' +
+        '<label>Brand / storefront name <em class="req-star">*</em><input data-seller-field="business_owner.brand_name" required value="' + esc(f.business_owner.brand_name) + '" placeholder="e.g. Lumière Botanicals"></label>' +
+        '<label>Legal business name <em class="req-star">*</em><input data-seller-field="business_owner.legal_business_name" required value="' + esc(f.business_owner.legal_business_name) + '" placeholder="e.g. Lumière Botanicals LLP"></label>' +
+        '<label>Business entity type <em class="req-star">*</em><select data-seller-field="business_owner.business_type">' + ['Sole Proprietorship', 'Partnership / LLP', 'Private Limited', 'Individual Creator'].map(t => '<option value="' + esc(t) + '" ' + (f.business_owner.business_type === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>' +
+        '<label>Primary contact name <em class="req-star">*</em><input data-seller-field="business_owner.contact_name" required value="' + esc(f.business_owner.contact_name) + '" placeholder="e.g. Rhea Mehta"></label>' +
+        '<label>Business mobile number <em class="req-star">*</em><input data-seller-field="business_owner.mobile" required value="' + esc(f.business_owner.mobile) + '" placeholder="+91 98200 11223"></label>' +
+        '<label>Business email ID <em class="req-star">*</em><input type="email" data-seller-field="business_owner.email" required value="' + esc(f.business_owner.email) + '" placeholder="orders@yourbrand.com"></label>' +
+        salonUploadControl({ label: 'Brand Logo (Public)', bucket: 'seller_logo', formScope: 'seller', multiple: false, required: true, files: f.business_owner.brand_logo ? [f.business_owner.brand_logo] : [], uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: 'Owner / Signatory ID Proof (Private)', bucket: 'seller_id_proof', formScope: 'seller', multiple: true, required: true, files: f.business_owner.owner_id_proof, uploadingKey: f.uploadingKey }) +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('02', 'Tax & Brand Authenticity', 'Authorised Distributors must attach a Brand Authorisation Letter.') +
+      '<div class="form-grid">' +
+        '<label>PAN number <em class="req-star">*</em><input data-seller-field="tax_authenticity.pan_number" required maxlength="10" value="' + esc(f.tax_authenticity.pan_number) + '" placeholder="e.g. ABCDE1234F" style="text-transform:uppercase"></label>' +
+        '<label>GSTIN <span class="opt-note">(Optional)</span><input data-seller-field="tax_authenticity.gstin" maxlength="20" value="' + esc(f.tax_authenticity.gstin) + '" placeholder="e.g. 29ABCDE1234F1Z5" style="text-transform:uppercase"></label>' +
+        '<label style="grid-column:1/-1">Seller type <em class="req-star">*</em><select data-seller-field="tax_authenticity.seller_type">' + ['Brand Owner', 'Authorised Distributor'].map(t => '<option value="' + esc(t) + '" ' + (f.tax_authenticity.seller_type === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>' +
+        salonUploadControl({ label: 'GST Certificate', bucket: 'seller_gst_cert', formScope: 'seller', multiple: true, required: false, files: f.tax_authenticity.gst_certificate, uploadingKey: f.uploadingKey }) +
+        salonUploadControl({ label: isDistributor ? 'Brand Authorisation Letter (Required)' : 'Brand Authorisation Letter', bucket: 'seller_brand_auth', formScope: 'seller', multiple: true, required: isDistributor, files: f.tax_authenticity.brand_auth_docs, uploadingKey: f.uploadingKey }) +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Trademark / Cosmetic License Docs', bucket: 'seller_license', formScope: 'seller', multiple: true, required: false, files: f.tax_authenticity.trademark_or_license_docs, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('03', 'Warehouse & Pickup Address', 'Courier pickup coordinates and dispatch contact.') +
+      '<div class="form-grid">' +
+        '<label style="grid-column:1/-1">Pickup street address <em class="req-star">*</em><input data-seller-field="warehouse_pickup.address" required value="' + esc(f.warehouse_pickup.address) + '" placeholder="Unit, building, street, landmark"></label>' +
+        '<label>City <em class="req-star">*</em><input data-seller-field="warehouse_pickup.city" required value="' + esc(f.warehouse_pickup.city) + '" placeholder="Bengaluru"></label>' +
+        '<label>State <em class="req-star">*</em><input data-seller-field="warehouse_pickup.state" required value="' + esc(f.warehouse_pickup.state) + '" placeholder="Karnataka"></label>' +
+        '<label>PIN code <em class="req-star">*</em><input data-seller-field="warehouse_pickup.pin_code" required maxlength="8" value="' + esc(f.warehouse_pickup.pin_code) + '" placeholder="560038"></label>' +
+        '<label>Pickup contact name <em class="req-star">*</em><input data-seller-field="warehouse_pickup.pickup_contact_name" required value="' + esc(f.warehouse_pickup.pickup_contact_name) + '" placeholder="Warehouse coordinator"></label>' +
+        '<label>Pickup contact phone <em class="req-star">*</em><input data-seller-field="warehouse_pickup.pickup_contact_phone" required value="' + esc(f.warehouse_pickup.pickup_contact_phone) + '" placeholder="+91 98200 11223"></label>' +
+      '</div>' +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:10px"><input type="checkbox" data-seller-field="warehouse_pickup.pan_india_shipping" ' + (f.warehouse_pickup.pan_india_shipping ? 'checked' : '') + '> We support Pan-India shipping</label>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('04', 'Catalog & Operations', 'Categories, approximate SKU count, and dispatch SLA.') +
+      '<div class="salon-amenity-grid" style="margin-bottom:12px">' +
+        SELLER_CAT_OPTIONS.map(c => '<button type="button" class="salon-amenity-pill' + (catSet.has(c) ? ' is-selected' : '') + '" data-action="seller-reg-toggle-cat" data-id="' + esc(c) + '">' + (catSet.has(c) ? '✓ ' : '+ ') + esc(c) + '</button>').join('') +
+      '</div>' +
+      '<div class="form-grid">' +
+        '<label>Target audience <em class="req-star">*</em><select data-seller-field="catalog_ops.audience">' + audienceOptions(f.catalog_ops.audience) + '</select></label>' +
+        '<label>Approx SKUs <em class="req-star">*</em><input data-seller-field="catalog_ops.approx_skus" required value="' + esc(f.catalog_ops.approx_skus) + '" placeholder="e.g. 15-30 SKUs"></label>' +
+        '<label>Average product price (₹) <em class="req-star">*</em><input type="number" min="1" data-seller-field="catalog_ops.avg_price" required value="' + esc(f.catalog_ops.avg_price) + '" placeholder="1200"></label>' +
+        '<label>Dispatch lead time <em class="req-star">*</em><select data-seller-field="catalog_ops.dispatch_lead_time">' + ['Same day', '24 hours', '48 hours'].map(t => '<option value="' + esc(t) + '" ' + (f.catalog_ops.dispatch_lead_time === t ? 'selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></label>' +
+        '<label style="grid-column:1/-1">Website / Instagram <span class="opt-note">(Optional)</span><input data-seller-field="catalog_ops.website_or_instagram" value="' + esc(f.catalog_ops.website_or_instagram) + '" placeholder="https://yourbrand.com"></label>' +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Sample Product Photos', bucket: 'seller_catalog_sample', formScope: 'seller', multiple: true, required: false, files: f.catalog_ops.sample_photos, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('05', 'Policies & Authenticity Pledge', 'Define shelf life, shipping mode, and confirm escrow return & authenticity policies.') +
+      '<div class="form-grid">' +
+        '<label>Minimum remaining shelf life <em class="req-star">*</em><input data-seller-field="policies.min_shelf_life" required value="' + esc(f.policies.min_shelf_life) + '" placeholder="e.g. 12 months"></label>' +
+        '<label>Shipping mode <em class="req-star">*</em><select data-seller-field="policies.shipping_mode">' + ['GlamGo Courier Pickup', 'Self-Ship with Tracking'].map(m => '<option value="' + esc(m) + '" ' + (f.policies.shipping_mode === m ? 'selected' : '') + '>' + esc(m) + '</option>').join('') + '</select></label>' +
+      '</div>' +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:12px"><input type="checkbox" data-seller-field="policies.accept_7day_returns" ' + (f.policies.accept_7day_returns ? 'checked' : '') + '> I accept the GlamGo 7-day escrow return & replacement policy. <em class="req-star">*</em></label>' +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:8px;font-weight:600"><input type="checkbox" data-seller-field="authenticity_agreement" ' + (f.authenticity_agreement ? 'checked' : '') + '> I pledge all listed products are 100% authentic, sealed & within expiry. <em class="req-star">*</em></label>' +
+    '</section>' +
+
+    '<section class="salon-reg-section">' +
+      sectionHead('06', 'Bank & Payout Details', 'Settlement bank account details (IFSC validated).') +
+      '<div class="form-grid">' +
+        '<label>Bank name <em class="req-star">*</em><input data-seller-field="payment_details.bank_name" required value="' + esc(f.payment_details.bank_name) + '" placeholder="e.g. ICICI Bank"></label>' +
+        '<label>Account holder name <em class="req-star">*</em><input data-seller-field="payment_details.account_holder_name" required value="' + esc(f.payment_details.account_holder_name) + '" placeholder="Legal business or owner name"></label>' +
+        '<label>Bank account number <em class="req-star">*</em><input data-seller-field="payment_details.account_number" required value="' + esc(f.payment_details.account_number) + '" autocomplete="off" placeholder="6 to 34 digits"></label>' +
+        '<label>IFSC code <em class="req-star">*</em><input data-seller-field="payment_details.ifsc_code" required maxlength="11" value="' + esc(f.payment_details.ifsc_code) + '" placeholder="e.g. ICIC0000001" style="text-transform:uppercase"></label>' +
+        '<label style="grid-column:1/-1">UPI ID <span class="opt-note">(Optional)</span><input data-seller-field="payment_details.upi_id" value="' + esc(f.payment_details.upi_id) + '" placeholder="brand@upi"></label>' +
+        '<div style="grid-column:1/-1">' + salonUploadControl({ label: 'Cancelled Cheque / Bank Proof', bucket: 'bank_proof', formScope: 'seller', multiple: true, required: false, files: f.payment_details.bank_proof, uploadingKey: f.uploadingKey }) + '</div>' +
+      '</div>' +
+    '</section>' +
+
+    '<div class="salon-reg-submit-bar">' +
+      '<button class="btn btn-primary full" type="submit" ' + (f.submitting || f.uploadingKey ? 'disabled' : '') + '>' + (f.submitting ? 'Submitting Seller Application…' : 'Submit Seller Registration Application ' + icon('arrow', 17)) + '</button>' +
+    '</div>' +
+  '</form>';
 }
 
 const defaults = {
@@ -1095,9 +1485,12 @@ const state = {
   availability: [],
   booking: null,
   checkoutPayment: 'UPI',
-  authMode: 'signin',
-  authOtpStage: 'request',
-  authOtpPhone: '',
+  authMode: 'whatsapp',
+  authWaStage: 'request',
+  authWaSessionId: '',
+  authWaCode: '',
+  authWaUrl: '',
+  authWaEnabled: null,
   authResetStage: 'request',
   authResetEmail: '',
   authDevHint: '',
@@ -1386,7 +1779,7 @@ const listingReviewSection = (type, id) => {
   const reviews = state.listingReviews[`${type}:${id}`];
   const body = !reviews || reviews.loading ? '<p>Loading customer reviews…</p>'
     : reviews.error ? '<p>Reviews could not be loaded right now.</p>'
-    : !reviews.items.length ? '<p>No customer reviews yet.</p>'
+    : !reviews.items.length ? '<p>No reviews yet — be the first to share your experience.</p>'
     : '<div class="pdp-review-list">'+reviews.items.map(r=>'<article class="pdp-review-item"><div class="pdp-review-head"><strong>'+esc(r.user_name || 'GlamGo customer')+'</strong><span class="rating">'+icon('star',14)+' '+esc(r.rating)+'/5</span></div>'+(r.comment?'<p>'+esc(r.comment)+'</p>':'')+'</article>').join('')+'</div>';
   return '<section class="detail-block"><h2>Customer reviews</h2>'+body+'</section>';
 };
@@ -1693,18 +2086,18 @@ function onboarding(){
 }
 
 function auth(){
-  const mode = state.authMode || 'signin';
+  const mode = state.authMode || 'whatsapp';
   const heading = mode==='signup'
     ? 'Create your account'
-    : mode==='otp'
-      ? 'Sign in with Mobile OTP.'
+    : mode==='whatsapp'
+      ? 'Sign in with WhatsApp.'
       : mode==='email_otp'
         ? 'Sign in with Email OTP.'
         : mode==='reset'
           ? 'Reset your password.'
           : 'A beautiful place to begin.';
-  const sub = mode==='otp'
-    ? 'Enter your mobile number to receive a 6-digit verification code.'
+  const sub = mode==='whatsapp'
+    ? '1-Tap verification via WhatsApp — no SMS fees or typing OTPs.'
     : mode==='email_otp'
       ? 'Enter your email to receive a 6-digit code. Real inboxes only.'
       : mode==='reset'
@@ -1712,9 +2105,9 @@ function auth(){
         : 'Find exceptional care at home, discover salons and shop your favourites.';
   const methodPills = mode!=='signup'
     ? '<div class="filter-row" style="margin-bottom:18px">' +
-        '<button type="button" class="filter-chip '+(mode==='signin'?'active':'')+'" data-action="auth-mode-set" data-id="signin">Password</button>' +
+        '<button type="button" class="filter-chip '+(mode==='whatsapp'?'active':'')+'" data-action="auth-mode-set" data-id="whatsapp">WhatsApp</button>' +
         '<button type="button" class="filter-chip '+(mode==='email_otp'?'active':'')+'" data-action="auth-mode-set" data-id="email_otp">Email OTP</button>' +
-        '<button type="button" class="filter-chip '+(mode==='otp'?'active':'')+'" data-action="auth-mode-set" data-id="otp">Mobile OTP</button>' +
+        '<button type="button" class="filter-chip '+(mode==='signin'?'active':'')+'" data-action="auth-mode-set" data-id="signin">Password</button>' +
       '</div>'
     : '';
   const hint = state.authDevHint
@@ -1732,14 +2125,31 @@ function auth(){
       '</button>' +
     '</div>';
   let formHtml = '';
-  if(mode==='otp'){
-    formHtml = state.authOtpStage==='verify'
-      ? '<p style="margin-bottom:8px;font-size:13px">Code sent to <strong>'+esc(state.authOtpPhone)+'</strong></p>' +
-        '<p style="margin-bottom:14px;font-size:12.5px;color:var(--muted);line-height:1.5;">Please enter the 6-digit verification code below.</p>' +
-        '<form id="auth-otp-verify-form"><label>6-digit OTP<input name="otp" id="auth-otp-input" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="Enter 6-digit OTP" autocomplete="one-time-code" value=""></label><button class="btn btn-primary full" type="submit">Verify &amp; Sign in '+icon('arrow',17)+'</button></form>' +
-        desktopResendHtml('auth-otp-resend', 'Resend OTP') +
-        '<p class="auth-switch"><button type="button" data-action="auth-otp-restart">Use a different mobile number</button></p>'
-      : '<form id="auth-otp-request-form"><label>Mobile number<input name="phone" type="tel" required placeholder="+91 98765 43210" autocomplete="tel" value="'+esc(state.authOtpPhone||'')+'"></label><button class="btn btn-primary full" type="submit">Send OTP '+icon('arrow',17)+'</button></form>';
+  if(mode==='whatsapp'){
+    if(state.authWaEnabled === false){
+      formHtml =
+        '<div style="padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface,#fff);text-align:center">' +
+          '<p style="margin:0 0 6px;font-weight:700;font-size:15px">WhatsApp Login activating soon</p>' +
+          '<p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5">1-Tap WhatsApp Login is being activated on this server — sign in instantly with Email OTP or Password right now.</p>' +
+          '<button type="button" class="btn btn-primary full" data-action="auth-mode-set" data-id="email_otp">Continue with Email OTP '+icon('arrow',17)+'</button>' +
+        '</div>';
+    } else if(state.authWaStage === 'verify'){
+      formHtml =
+        '<div style="padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface,#fff);text-align:center">' +
+          '<p style="margin:0 0 6px;font-weight:700;font-size:15px">Waiting for WhatsApp confirmation…</p>' +
+          '<p style="margin:0 0 12px;font-size:13px;color:var(--muted);line-height:1.5">Tap <strong>Send</strong> in WhatsApp on the prefilled message containing this code. You’ll sign in automatically.</p>' +
+          '<div style="display:inline-block;padding:9px 18px;border-radius:10px;border:1px solid #c6a15b;background:#faf6f0;font-weight:800;font-size:18px;letter-spacing:0.14em;margin-bottom:14px">'+esc(state.authWaCode||'')+'</div>' +
+          '<button type="button" class="btn btn-primary full" style="background:#1E8E4E;border-color:#1E8E4E;color:#fff" data-action="auth-whatsapp-open">Open WhatsApp Again '+icon('arrow',17)+'</button>' +
+          '<p class="auth-switch"><button type="button" data-action="auth-whatsapp-cancel">Cancel</button></p>' +
+        '</div>';
+    } else {
+      formHtml =
+        '<div style="padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--surface,#fff);text-align:center">' +
+          '<p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5">Tap below to open WhatsApp and hit <strong>Send</strong> on the prefilled verification message — you’ll be signed in automatically.</p>' +
+          '<button type="button" class="btn btn-primary full" style="background:#1E8E4E;border-color:#1E8E4E;color:#fff" data-action="auth-whatsapp-start">Continue with WhatsApp '+icon('arrow',17)+'</button>' +
+          '<p class="auth-switch"><button type="button" data-action="auth-mode-set" data-id="email_otp">Prefer Email OTP instead?</button></p>' +
+        '</div>';
+    }
   } else if(mode==='email_otp'){
     formHtml = state.authEmailOtpStage==='verify'
       ? '<p style="margin-bottom:8px;font-size:13px">Code sent to <strong>'+esc(state.authEmailOtpEmail)+'</strong></p>' +
@@ -1879,6 +2289,8 @@ function serviceDetail(){
   const s = services.find(x => String(x.id) === String(state.selectedService));
   if (!s) return '<main class="detail-page">'+backButton('landing','Back to services')+(state.catalogFeedsLoading.services?catalogLoadingState('service details'):state.catalogErrors.services?catalogUnavailableState('Service details'):empty('spark','Service unavailable','This service is no longer listed.'))+'</main>';
   const proName = s.professional_name || s.professional || s.pro_name || '';
+  const userCity = currentLocationCity();
+  const isBengaluru = userCity.toLowerCase() === 'bengaluru';
   return '<main class="detail-page">'+backButton('landing','Back to services') +
     '<div class="service-detail">' +
       '<div class="service-detail-image">'+image(s.img,s.name)+'</div>' +
@@ -1891,9 +2303,13 @@ function serviceDetail(){
           '<div><span>Duration</span><strong>'+esc(s.duration)+'</strong></div>' +
           (proName ? '<div><span>Specialist</span><strong>'+esc(proName)+'</strong></div>' : '<div><span>Location</span><strong>At your home</strong></div>') +
         '</div>' +
-        '<p class="service-detail-note">Choose a specialist, date, and preferred time in booking. Preferred times are subject to availability.</p>' +
+        (!isBengaluru
+          ? '<div class="city-availability-banner" role="status" style="margin:14px 0"><div><strong>At-home services are currently available in Bengaluru only.</strong><span>You are browsing '+esc(userCity)+'. Switch to Bengaluru to book this ritual.</span></div></div>'
+          : '<p class="service-detail-note">Choose a specialist, date, and preferred time in booking. Preferred times are subject to availability.</p>') +
         '<div class="service-detail-actions">' +
-          button('Book this service '+icon('arrow',17),'book-home','btn-primary','data-id="'+esc(s.id)+'"') +
+          (isBengaluru
+            ? button('Book this service '+icon('arrow',17),'book-home','btn-primary','data-id="'+esc(s.id)+'"')
+            : button('Switch to Bengaluru to book '+icon('arrow',17),'location-set','btn-primary','data-id="Indiranagar, Bengaluru"')) +
           '<button type="button" class="btn btn-outline" data-action="wish" data-id="'+esc(s.id)+'" aria-pressed="'+state.wishlist.includes(s.id)+'">'+icon('heart',17)+' '+(state.wishlist.includes(s.id)?'Saved':'Save service')+'</button>' +
         '</div>' +
       '</div>' +
@@ -2288,7 +2704,10 @@ function salonDetail(){
   const gallery = getSalonGalleryImages(s);
   const activeIdx = ((Number(state.salonGalleryIndex) || 0) % gallery.length + gallery.length) % gallery.length;
   const hasRating = s.rating != null && Number(s.rating) > 0;
-  const revCount = Number(s.reviews || 0);
+  const loadedRevState = state.listingReviews[`salon:${s.id}`];
+  const revCount = loadedRevState && !loadedRevState.loading && !loadedRevState.error && Array.isArray(loadedRevState.items)
+    ? loadedRevState.items.length
+    : Number(s.reviews || 0);
   const tagIconSvg = '<svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H4v8l9.5 9.5a2 2 0 0 0 2.8 0l5.2-5.2a2 2 0 0 0 0-2.8L12 2Z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>';
 
   const categoryCardsHtml = categories.length
@@ -2697,7 +3116,7 @@ function checkoutPage(){
       '<section class="checkout-block"><h2>02 &nbsp; Payment method</h2><div class="payment-options">'+['UPI','Credit / debit card','Cash on delivery'].map(p=>'<button type="button" data-action="payment" data-id="'+p+'" class="'+(state.checkoutPayment===p?'active':'')+'"'+(state.checkoutBusy?' disabled':'')+'><span class="radio"></span>'+p+'</button>').join('')+'</div></section>' +
       '<section class="checkout-block"><h2>03 &nbsp; Coupon &amp; credits</h2><form id="coupon-form" class="coupon-form"><input name="coupon" placeholder="Enter coupon code" value="'+esc(state.coupon)+'"><button type="submit">Apply</button></form>'+(state.coupon && discount > 0?'<p class="success-note">'+icon('check',16)+' <span>'+esc(state.coupon)+' applied — save '+money(discount)+'</span> <button type="button" class="text-action" data-action="coupon-remove">Remove</button></p>':'')+walletBtn+'</section>' +
     '</div>' +
-    '<aside class="order-summary"><h3>Order summary</h3>'+sellerPackagesHtml+'<hr><div><span>Subtotal</span><strong>'+money(subtotal)+'</strong></div>'+(discount?'<div><span>Discount</span><strong>−'+money(discount)+'</strong></div>':'')+'<div><span>Delivery &amp; shipping</span><strong>'+(shipping===0?'Complimentary':money(shipping))+'</strong></div>'+(creditApplied>0?'<div><span>Wallet credit</span><strong>−'+money(creditApplied)+'</strong></div>':'')+'<div class="summary-total"><span>Total payable</span><strong>'+money(payableTotal)+'</strong></div>'+resLoadingHtml+resNoticeHtml+noticeHtml+button(payLabel,'place-order','btn-primary full',(state.checkoutBusy || resLoading)?'disabled aria-disabled="true"':'')+'<p>Inventory and shipping are verified with sellers before payment.</p></aside></div></main>';
+    '<aside class="order-summary"><h3>Order summary</h3>'+sellerPackagesHtml+'<hr><div><span>Subtotal</span><strong>'+money(subtotal)+'</strong></div>'+(discount?'<div><span>Discount</span><strong>−'+money(discount)+'</strong></div>':'')+'<div><span>Delivery &amp; shipping</span><strong>'+(shipping===0?'Complimentary':money(shipping))+'</strong></div>'+(creditApplied>0?'<div><span>Wallet credit</span><strong>−'+money(creditApplied)+'</strong></div>':'')+'<div class="summary-total"><span>Total payable</span><strong>'+money(payableTotal)+'</strong></div>'+resLoadingHtml+resNoticeHtml+noticeHtml+button(payLabel,'place-order','btn-primary full',(state.checkoutBusy || resLoading || Boolean(resError))?'disabled aria-disabled="true"':'')+'<p>Inventory and shipping are verified with sellers before payment.</p></aside></div></main>';
 }
 
 function orderSuccess(){
@@ -2987,12 +3406,17 @@ function partnerPage(){
         '</div>' :
         role === 'Salon Owner' ?
           renderSalonOwnerRegistrationForm(ensureSalonRegForm()) :
+        role === 'Professional' ?
+          renderSpecialistRegistrationForm(ensureSpecialistRegForm()) :
+        role === 'Product Seller' ?
+          renderSellerRegistrationForm(ensureSellerRegForm()) :
         '<form id="partner-apply-form" class="form-grid" style="margin-top:20px">' +
-          '<label>'+regConfig.nameLabel+'<input name="name" required placeholder="'+esc(regConfig.namePlaceholder)+'" value="'+esc(regConfig.nameValue)+'"></label>' +
-          '<label>'+regConfig.phoneLabel+'<input name="phone" required placeholder="+91 98765 43210" value="'+esc(state.user?.phone||'')+'"></label>' +
-          '<label>'+regConfig.cityLabel+'<input name="city" required placeholder="'+esc(regConfig.cityPlaceholder)+'" value="Mumbai"></label>' +
-          '<label>'+regConfig.priceLabel+'<input name="price" type="number" required placeholder="'+regConfig.priceValue+'" value="'+regConfig.priceValue+'"></label>' +
-          '<label style="grid-column:1/-1">'+regConfig.descLabel+'<textarea name="description" required rows="3" placeholder="'+esc(regConfig.descPlaceholder)+'"></textarea></label>' +
+          '<label>'+regConfig.nameLabel+' <em class="req-star">*</em><input name="name" required placeholder="'+esc(regConfig.namePlaceholder)+'" value="'+esc(regConfig.nameValue)+'"></label>' +
+          '<label>'+regConfig.phoneLabel+' <em class="req-star">*</em><input name="phone" required placeholder="+91 98765 43210" value="'+esc(state.user?.phone||'')+'"></label>' +
+          '<label>Email address <em class="req-star">*</em><input name="email" type="email" required placeholder="you@example.com" value="'+esc(state.user?.email||'')+'"></label>' +
+          '<label>'+regConfig.cityLabel+' <em class="req-star">*</em><input name="city" required placeholder="'+esc(regConfig.cityPlaceholder)+'" value="Bengaluru"></label>' +
+          '<label>'+regConfig.priceLabel+' <em class="req-star">*</em><input name="price" type="number" required placeholder="'+regConfig.priceValue+'" value="'+regConfig.priceValue+'"></label>' +
+          '<label style="grid-column:1/-1">'+regConfig.descLabel+' <em class="req-star">*</em><textarea name="description" required rows="3" placeholder="'+esc(regConfig.descPlaceholder)+'"></textarea></label>' +
           '<label style="grid-column:1/-1">'+regConfig.docsLabel+'<input name="documents" placeholder="'+esc(regConfig.docsPlaceholder)+'"></label>' +
           '<label style="grid-column:1/-1">'+regConfig.portLabel+'<input name="portfolio" placeholder="'+esc(regConfig.portPlaceholder)+'"></label>' +
           '<button class="btn btn-primary" type="submit" style="grid-column:1/-1">'+regConfig.cta+' '+icon('arrow',17)+'</button>' +
@@ -4190,8 +4614,123 @@ function stopOtpCooldown() {
   }
 }
 
+let waPollTimerId = null;
+let waPollInFlight = false;
+let waConfigRequested = false;
+let waFocusBound = false;
+
+function stopWaPolling() {
+  if (waPollTimerId) {
+    clearInterval(waPollTimerId);
+    waPollTimerId = null;
+  }
+  waPollInFlight = false;
+}
+
+function ensureWaConfigLoaded() {
+  if (waConfigRequested || state.authWaEnabled !== null) return;
+  waConfigRequested = true;
+  apiGetWhatsAppLoginConfig()
+    .then(cfg => {
+      state.authWaEnabled = Boolean(cfg?.enabled);
+      if (state.view === 'auth' && (state.authMode || 'whatsapp') === 'whatsapp') {
+        render();
+      }
+    })
+    .catch(() => {
+      waConfigRequested = false;
+    });
+}
+
+async function pollWaOnce() {
+  if (!state.authWaSessionId || state.authWaStage !== 'verify' || waPollInFlight) return;
+  waPollInFlight = true;
+  try {
+    const res = await apiPollWhatsAppLoginStatus(state.authWaSessionId);
+    if (res?.status === 'verified' && res.auth) {
+      stopWaPolling();
+      const authRes = res.auth;
+      state.signedIn = true;
+      state.user = {
+        id: authRes.user_id,
+        name: authRes.name,
+        email: authRes.email,
+        phone: authRes.phone || '',
+        role: authRes.role
+      };
+      state.authMode = 'whatsapp';
+      state.authWaStage = 'request';
+      state.authWaSessionId = '';
+      state.authWaCode = '';
+      state.authWaUrl = '';
+      state.authDevHint = '';
+      state.authError = '';
+      const bookingResume = applyPostAuthNavigation(authRes.role);
+      const [myB, myO, myA, myN, myRw] = await Promise.allSettled([
+        apiGetMyBookings(),
+        apiGetMyOrders(),
+        apiGetAddresses(),
+        apiGetNotifications(),
+        apiGetMyRewards()
+      ]);
+      if (myB.status === 'fulfilled') state.bookings = myB.value;
+      if (myO.status === 'fulfilled') state.orders = myO.value;
+      if (myA.status === 'fulfilled') state.addresses = myA.value;
+      if (myN.status === 'fulfilled') state.notifications = myN.value;
+      if (myRw.status === 'fulfilled' && myRw.value) {
+        state.walletCredits = Number(myRw.value.wallet_credits || 0);
+        state.referralCode = myRw.value.referral_code || state.referralCode;
+      }
+      persist();
+      render();
+      if (bookingResume) openBooking(...bookingResume.args);
+      toast(`Welcome back, ${(authRes.name || 'Guest').split(' ')[0]}`);
+      return;
+    }
+    if (res?.status === 'expired') {
+      stopWaPolling();
+      state.authWaStage = 'request';
+      state.authWaSessionId = '';
+      state.authWaCode = '';
+      state.authWaUrl = '';
+      state.authError = 'Verification link expired — click Continue with WhatsApp to try again.';
+      render();
+    }
+  } catch {
+    // Silent retry while waiting for WhatsApp confirmation
+  } finally {
+    waPollInFlight = false;
+  }
+}
+
+function startWaPolling() {
+  stopWaPolling();
+  waPollTimerId = setInterval(() => { void pollWaOnce(); }, 2000);
+  if (!waFocusBound && typeof window !== 'undefined') {
+    waFocusBound = true;
+    window.addEventListener('focus', () => { if (state.authWaStage === 'verify') void pollWaOnce(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.authWaStage === 'verify') void pollWaOnce();
+    });
+  }
+}
+
 function buildLocalAiReply(q) {
   const low = q.toLowerCase();
+  const userCity = currentLocationCity();
+  const mentionedNonBlr = ['mumbai', 'bombay', 'delhi', 'ncr', 'pune', 'hyderabad', 'chennai', 'kolkata', 'ahmedabad', 'jaipur', 'goa'].find(c => new RegExp('\\b' + c + '\\b', 'i').test(low));
+  const isBengaluru = userCity.toLowerCase() === 'bengaluru' && !mentionedNonBlr;
+  const serviceIntent = ['facial', 'skin', 'glow', 'hair', 'blowout', 'styling', 'nail', 'manicure', 'pedicure', 'makeup', 'bridal', 'wedding', 'party', 'massage', 'spa', 'relax', 'wax', 'waxing', 'thread', 'brow'].some(k => low.includes(k));
+  if (serviceIntent && !isBengaluru) {
+    const cityLabel = mentionedNonBlr ? (mentionedNonBlr.charAt(0).toUpperCase() + mentionedNonBlr.slice(1)) : userCity;
+    return {
+      reply: `GlamGo at-home services are currently available in **Bengaluru only** — not **${cityLabel}** yet. Switch to Bengaluru to browse treatments, or shop our Beauty Store which delivers across India.`,
+      actions: [
+        { label: 'Switch to Bengaluru', action: 'location-set', id: 'Indiranagar, Bengaluru' },
+        { label: 'Explore Beauty Store', action: 'experience', id: 'shop' }
+      ]
+    };
+  }
   if (low.includes('facial') || low.includes('skin') || low.includes('glow')) {
     return {
       reply: "For an instant radiant complexion, I recommend **The Signature Facial** (75 min, ₹1,499). It includes a gentle botanical cleanse, lymphatic massage, and an antioxidant vitamin infusion. Our verified specialists arrive with a sterile kit and fresh linens directly at your door.",
@@ -4479,6 +5018,7 @@ function render(){
   document.body.classList.toggle('theme-men', menThemeActive);
   document.body.classList.toggle('st-mobile-shell', stitchMobile);
   document.body.classList.toggle('st-splash-active', stitchMobile && state.view === 'splash');
+  document.body.classList.toggle('is-detail-view', ['service-detail', 'product-detail', 'salon-detail', 'checkout', 'cart'].includes(state.view));
   void syncNativeStatusBar(menThemeActive ? 'men' : 'women');
   if (state.modal !== 'location' && locationDraft) { locationDraft = null; locationLookupSeq++; locationSearchSeq++; clearTimeout(locationSearchTimer); }
   destroyActiveMaps();
@@ -4502,6 +5042,7 @@ function render(){
     return;
   }
   if(state.view === 'auth' || (!state.signedIn && PROTECTED_VIEWS.has(state.view))){
+    if ((state.authMode || 'whatsapp') === 'whatsapp') ensureWaConfigLoaded();
     app.innerHTML = offlineBannerHtml() + (stitchMobile ? renderStitchAuth({ state, otpCooldown: getOtpCooldownSeconds(), icon, esc }) : auth());
     setBodyScrollLock(false);
     return;
@@ -4617,14 +5158,18 @@ function render(){
       showBottomNav = false;
     } else if (state.view === 'checkout') {
       const entries = getCartEntries();
-      const subtotal = entries.reduce((sum, e) => sum + e.lineTotal, 0);
-      const resData = state.pendingReservation?.data;
+      const fp = getCartItemsFingerprint(entries);
+      const resState = state.pendingReservation;
+      const resData = (resState && resState.fingerprint === fp && resState.data) ? resState.data : null;
+      const resError = (resState && resState.fingerprint === fp && resState.error) ? resState.error : null;
+      const resLoading = Boolean(resState && resState.fingerprint === fp && resState.loading);
+      const subtotal = resData ? Number(resData.total_subtotal) : entries.reduce((sum, e) => sum + e.lineTotal, 0);
       const shipping = resData && resData.total_shipping != null ? Number(resData.total_shipping) : (entries.length ? (subtotal >= 1500 ? 0 : 100) : 0);
       const discount = Math.min(subtotal, Number(state.couponDiscount || 0));
       const afterCoupon = Math.max(0, subtotal + shipping - discount);
       const walletDeduction = state.applyWalletCredit ? Math.min(afterCoupon, Number(state.walletCredits || 0)) : 0;
       const total = Math.max(0, afterCoupon - walletDeduction);
-      stitchContent = renderStitchCheckout({ entries, state, subtotal, shipping, discount, walletDeduction, total, money, icon, esc });
+      stitchContent = renderStitchCheckout({ entries, state, subtotal, shipping, discount, walletDeduction, total, resError, resLoading, money, icon, esc });
       showBottomNav = false;
     } else if (state.view === 'booking-success') {
       stitchContent = renderStitchConfirmation({ kind: 'booking', record: state.bookings?.[0] || null, formatDate, money, icon, esc });
@@ -4763,8 +5308,8 @@ async function action(el){
     if(!requireAuth({view:'partner',partnerRole:state.partnerRole,partnerTab:'Registration'}, 'Sign in to apply as a GlamGo partner')) return;
     navigate('partner'); loadPartnerData();
   }
-  else if(a==='onboarding'){ pendingAuthResume=null; state.view='onboarding'; render(); }
-  else if(a==='guest-browse'){ pendingAuthResume=null; state.mobileMenu=false; state.menu=false; state.experience=state.experience||'home'; state.view='landing'; render(); window.scrollTo({top:0,behavior:'instant'}); }
+  else if(a==='onboarding'){ stopWaPolling(); pendingAuthResume=null; state.view='onboarding'; render(); }
+  else if(a==='guest-browse'){ stopWaPolling(); pendingAuthResume=null; state.mobileMenu=false; state.menu=false; state.experience=state.experience||'home'; state.view='landing'; render(); window.scrollTo({top:0,behavior:'instant'}); }
   else if(a==='landing'){ state.activeNav='landing'; navigate('landing'); }
   else if(a==='experience') setExperience(id);
   else if(a==='toggle-password'){
@@ -5101,7 +5646,8 @@ async function action(el){
   else if(a==='stitch-onboard-finish'){
     try { localStorage.setItem('glamgo-stitch-intro-seen', '1'); } catch {}
     if (!state.signedIn) {
-      state.authMode = 'otp';
+      state.authMode = 'whatsapp';
+      state.authWaStage = 'request';
       state.view = 'auth';
     } else {
       state.mobileTab = 'home';
@@ -5507,6 +6053,11 @@ async function action(el){
       toast('Your bag is empty or catalog data is unavailable.');
       return;
     }
+    const activeFp = getCartItemsFingerprint(entries);
+    if (state.pendingReservation?.fingerprint === activeFp && state.pendingReservation?.error) {
+      toast(state.pendingReservation.error);
+      return;
+    }
     const isCod = state.checkoutPayment === 'Cash on delivery';
     const itemsFingerprint = entries.map(e => ({ k: e.key, q: e.qty })).sort((a, b) => a.k.localeCompare(b.k));
     const fingerprint = JSON.stringify({
@@ -5851,17 +6402,53 @@ async function action(el){
     render();
     toast('Signed out');
   }
-  else if(a==='auth-toggle'){ state.authMode=state.authMode==='signin'?'signup':'signin'; state.authDevHint=''; state.authError=''; render(); }
+  else if(a==='auth-toggle'){ stopWaPolling(); state.authMode=state.authMode==='signin'?'signup':'signin'; state.authDevHint=''; state.authError=''; render(); }
   else if(a==='auth-mode-set'){
-    state.authMode = id || 'signin';
+    stopWaPolling();
+    state.authMode = id || 'whatsapp';
     state.authDevHint = '';
     state.authError = '';
-    if(state.authMode === 'otp') state.authOtpStage = 'request';
+    if(state.authMode === 'whatsapp') { state.authWaStage = 'request'; state.authWaSessionId = ''; state.authWaCode = ''; state.authWaUrl = ''; }
     if(state.authMode === 'email_otp') state.authEmailOtpStage = 'request';
     if(state.authMode === 'reset') state.authResetStage = 'request';
     render();
   }
-  else if(a==='auth-otp-restart'){ stopOtpCooldown(); state.authOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; state.authError=''; render(); }
+  else if(a==='auth-whatsapp-start'){
+    state.authError = '';
+    el.disabled = true;
+    apiStartWhatsAppLogin()
+      .then(res => {
+        state.authWaEnabled = true;
+        state.authWaSessionId = res.session_id;
+        state.authWaCode = res.code;
+        state.authWaUrl = res.wa_url;
+        state.authWaStage = 'verify';
+        render();
+        startWaPolling();
+        if (res.wa_url) window.open(res.wa_url, '_blank', 'noopener,noreferrer');
+      })
+      .catch(err => {
+        const msg = String(err?.message || '');
+        if (/activating|503/i.test(msg)) {
+          state.authWaEnabled = false;
+        } else {
+          state.authError = msg || 'Could not start WhatsApp login. Try Email OTP.';
+        }
+        render();
+      });
+  }
+  else if(a==='auth-whatsapp-open'){
+    if (state.authWaUrl) window.open(state.authWaUrl, '_blank', 'noopener,noreferrer');
+  }
+  else if(a==='auth-whatsapp-cancel'){
+    stopWaPolling();
+    state.authWaStage = 'request';
+    state.authWaSessionId = '';
+    state.authWaCode = '';
+    state.authWaUrl = '';
+    state.authError = '';
+    render();
+  }
   else if(a==='auth-email-otp-restart'){ stopOtpCooldown(); state.authEmailOtpStage='request'; state.authDevHint=''; state.authDevOtpPrefill=''; state.authError=''; render(); }
   else if(a==='auth-reset-restart'){ stopOtpCooldown(); state.authResetStage='request'; state.authDevHint=''; state.authError=''; render(); }
   else if(a==='auth-reset-enter-code'){
@@ -5877,13 +6464,6 @@ async function action(el){
     state.authError = '';
     render();
     setTimeout(() => document.getElementById('auth-reset-code-input')?.focus(), 40);
-  }
-  else if(a==='auth-otp-resend'){
-    if (getOtpCooldownSeconds() > 0 || !state.authOtpPhone) return;
-    startOtpCooldown(30);
-    apiRequestMobileOtp(state.authOtpPhone)
-      .then(res => toast(res?.message || 'New 6-digit OTP sent to your mobile.'))
-      .catch(err => { stopOtpCooldown(); toast(err.message || 'Could not resend OTP'); });
   }
   else if(a==='auth-email-otp-resend'){
     if (getOtpCooldownSeconds() > 0 || !state.authEmailOtpEmail) return;
@@ -6054,14 +6634,51 @@ async function action(el){
     form.facilities.amenities = list;
     render();
   }
+  else if(a==='spec-reg-toggle-cat'){
+    const form = ensureSpecialistRegForm();
+    const list = form.skills_experience.categories || [];
+    const pos = list.indexOf(id);
+    if (pos === -1) list.push(id); else list.splice(pos, 1);
+    form.skills_experience.categories = list;
+    render();
+  }
+  else if(a==='spec-reg-toggle-day'){
+    const form = ensureSpecialistRegForm();
+    const list = form.availability_areas.working_days || [];
+    const pos = list.indexOf(id);
+    if (pos === -1) list.push(id); else list.splice(pos, 1);
+    form.availability_areas.working_days = list;
+    render();
+  }
+  else if(a==='seller-reg-toggle-cat'){
+    const form = ensureSellerRegForm();
+    const list = form.catalog_ops.categories || [];
+    const pos = list.indexOf(id);
+    if (pos === -1) list.push(id); else list.splice(pos, 1);
+    form.catalog_ops.categories = list;
+    render();
+  }
   else if(a==='salon-reg-remove-file'){
-    const form = ensureSalonRegForm();
+    const formScope = el.dataset.formScope || 'salon';
     const bucket = el.dataset.bucket;
-    const idx = el.dataset.idx === '' ? null : Number(el.dataset.idx);
     const fIdx = Number(el.dataset.fileIdx || 0);
-    const cur = [...getSalonRegFilesAt(form, bucket, idx)];
-    cur.splice(fIdx, 1);
-    setSalonRegFilesAt(form, bucket, cur, idx);
+    if (formScope === 'specialist') {
+      const form = ensureSpecialistRegForm();
+      const cur = [...getSpecRegFilesAt(form, bucket)];
+      cur.splice(fIdx, 1);
+      setSpecRegFilesAt(form, bucket, cur);
+    } else if (formScope === 'seller') {
+      const form = ensureSellerRegForm();
+      const cur = [...getSellerRegFilesAt(form, bucket)];
+      cur.splice(fIdx, 1);
+      setSellerRegFilesAt(form, bucket, cur);
+    } else {
+      const form = ensureSalonRegForm();
+      const idx = el.dataset.idx === '' ? null : Number(el.dataset.idx);
+      const cur = [...getSalonRegFilesAt(form, bucket, idx)];
+      cur.splice(fIdx, 1);
+      setSalonRegFilesAt(form, bucket, cur, idx);
+    }
     render();
   }
   else if(a==='open-partner-upload'){
@@ -6692,71 +7309,6 @@ document.addEventListener('submit', async e => {
     }
     return;
   }
-  if(f.id === 'auth-otp-request-form'){
-    const phone = String(d.get('phone') || '').trim();
-    const submitBtn = f.querySelector('button[type="submit"]');
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending OTP…'; }
-    try {
-      state.authError = '';
-      const res = await apiRequestMobileOtp(phone);
-      state.authMode = 'otp';
-      state.authOtpPhone = phone;
-      state.authOtpStage = 'verify';
-      state.authDevHint = '';
-      state.authDevOtpPrefill = '';
-      startOtpCooldown(30);
-      render();
-      setTimeout(() => document.getElementById('auth-otp-input')?.focus(), 40);
-      toast(res?.message || 'Verification code sent to your mobile phone.');
-    } catch (err) {
-      state.authError = err.message || 'Could not request OTP';
-      render();
-      toast(state.authError);
-    }
-    return;
-  }
-  if(f.id === 'auth-otp-verify-form'){
-    const otp = String(d.get('otp') || '').replace(/\D/g, '').slice(0, 6);
-    if (otp.length !== 6) {
-      state.authError = 'Please enter the exact 6-digit OTP.';
-      render();
-      toast(state.authError);
-      return;
-    }
-    try {
-      state.authError = '';
-      const res = await apiVerifyMobileOtp(state.authOtpPhone, otp);
-      stopOtpCooldown();
-      state.signedIn = true;
-      state.user = { id: res.user_id, name: res.name, email: res.email, phone: res.phone || state.authOtpPhone || '', role: res.role };
-      state.authMode = 'signin';
-      state.authOtpStage = 'request';
-      state.authDevHint = '';
-      const bookingResume = applyPostAuthNavigation(res.role);
-      const [myB, myO, myA, myN, myRw] = await Promise.allSettled([
-        apiGetMyBookings(),
-        apiGetMyOrders(),
-        apiGetAddresses(),
-        apiGetNotifications(),
-        apiGetMyRewards()
-      ]);
-      if(myB.status==='fulfilled') state.bookings = myB.value;
-      if(myO.status==='fulfilled') state.orders = myO.value;
-      if(myA.status==='fulfilled') state.addresses = myA.value;
-      if(myN.status==='fulfilled') state.notifications = myN.value;
-      if(myRw.status==='fulfilled' && myRw.value){
-        state.walletCredits = Number(myRw.value.wallet_credits || 0);
-        state.referralCode = myRw.value.referral_code || state.referralCode;
-      }
-      persist();
-      render();
-      if (bookingResume) openBooking(...bookingResume.args);
-      toast(`Welcome back, ${res.name.split(' ')[0]}`);
-    } catch (err) {
-      toast(err.message || 'Invalid OTP');
-    }
-    return;
-  }
   if(f.id === 'auth-email-otp-request-form'){
     const email = String(d.get('email') || '').trim();
     const submitBtn = f.querySelector('button[type="submit"]');
@@ -7159,6 +7711,113 @@ document.addEventListener('submit', async e => {
       toast(err.message || 'Failed to submit salon registration');
     }
   }
+  else if(f.id === 'specialist-registration-form'){
+    const sf = ensureSpecialistRegForm();
+    const pk = sf.personal_kyc, sk = sf.skills_experience, av = sf.availability_areas, kp = sf.kit_portfolio, pd = sf.payment_details;
+    const cleanAcct = (pd.account_number || '').replace(/\s+/g, '');
+    const cleanIfsc = (pd.ifsc_code || '').replace(/\s+/g, '').toUpperCase();
+    if (!pk.full_name.trim() || !pk.mobile.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(pk.email.trim()) || !pk.profile_photo || !pk.govt_id_proof.length || pk.address.trim().length < 5 || !pk.pin_code.trim()) {
+      toast('Section 1: Complete personal details, address, PIN, profile photo & Govt ID proof.'); return;
+    }
+    if (!sk.categories.length || !sk.experience_years.trim() || sk.bio.trim().length < 10 || !(Number(sk.visit_fee) > 0)) {
+      toast('Section 2: Select categories, experience, bio (10+ chars) & valid visit fee.'); return;
+    }
+    if (!av.city.trim() || av.service_areas.trim().length < 3 || !av.working_days.length || !av.working_hours.trim()) {
+      toast('Section 3: Complete service city, areas, working days & hours.'); return;
+    }
+    if (kp.product_brands.trim().length < 2) {
+      toast('Section 4: List the product brands you carry in your kit.'); return;
+    }
+    if (!pd.bank_name.trim() || !pd.account_holder_name.trim() || !/^[A-Za-z0-9]{6,34}$/.test(cleanAcct) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      toast('Section 5: Enter valid bank name, account holder, account number & 11-char IFSC.'); return;
+    }
+    if (!sf.hygiene_agreement) {
+      toast('Section 6: Please agree to the Hygiene & Doorstep Safety Pledge.'); return;
+    }
+    sf.submitting = true; render();
+    try {
+      const res = await apiApplyForPartner({
+        role: 'professional',
+        name: pk.full_name.trim(),
+        phone: pk.mobile.trim(),
+        city: av.city.trim(),
+        price: Number(sk.visit_fee),
+        description: sk.bio.trim(),
+        specialist_application: {
+          personal_kyc: { ...pk, full_name: pk.full_name.trim(), mobile: pk.mobile.trim(), email: pk.email.trim(), address: pk.address.trim(), city: pk.city.trim(), pin_code: pk.pin_code.trim() },
+          skills_experience: { ...sk, experience_years: sk.experience_years.trim(), bio: sk.bio.trim(), visit_fee: Number(sk.visit_fee) },
+          availability_areas: { ...av, city: av.city.trim(), service_areas: av.service_areas.trim(), working_hours: av.working_hours.trim() },
+          kit_portfolio: { ...kp, product_brands: kp.product_brands.trim(), instagram_url: (kp.instagram_url || '').trim() },
+          payment_details: { bank_name: pd.bank_name.trim(), account_holder_name: pd.account_holder_name.trim(), account_number: cleanAcct, ifsc_code: cleanIfsc, upi_id: (pd.upi_id || '').trim(), bank_proof: pd.bank_proof || [] },
+          hygiene_agreement: true,
+        },
+      });
+      if (!state.partnerDrafts) state.partnerDrafts = [];
+      state.partnerDrafts.unshift(res);
+      state.specialistRegForm = null;
+      toast('Specialist application submitted for review!');
+      await loadPartnerData();
+    } catch (err) {
+      sf.submitting = false; render();
+      toast(err.message || 'Failed to submit specialist application');
+    }
+  }
+  else if(f.id === 'seller-registration-form'){
+    const sf = ensureSellerRegForm();
+    const bo = sf.business_owner, tx = sf.tax_authenticity, wh = sf.warehouse_pickup, co = sf.catalog_ops, po = sf.policies, pd = sf.payment_details;
+    const cleanPan = (tx.pan_number || '').replace(/\s+/g, '').toUpperCase();
+    const cleanAcct = (pd.account_number || '').replace(/\s+/g, '');
+    const cleanIfsc = (pd.ifsc_code || '').replace(/\s+/g, '').toUpperCase();
+    if (!bo.brand_name.trim() || !bo.legal_business_name.trim() || !bo.contact_name.trim() || !bo.mobile.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(bo.email.trim()) || !bo.brand_logo || !bo.owner_id_proof.length) {
+      toast('Section 1: Complete brand & legal info, logo & owner ID proof.'); return;
+    }
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      toast('Section 2: Enter a valid 10-character PAN (e.g. ABCDE1234F).'); return;
+    }
+    if (tx.seller_type === 'Authorised Distributor' && !tx.brand_auth_docs.length) {
+      toast('Section 2: Authorised Distributors must upload a Brand Authorisation Letter.'); return;
+    }
+    if (wh.address.trim().length < 5 || !wh.city.trim() || !wh.state.trim() || !wh.pin_code.trim() || !wh.pickup_contact_name.trim() || !wh.pickup_contact_phone.trim()) {
+      toast('Section 3: Complete warehouse pickup address, city, state, PIN & contact.'); return;
+    }
+    if (!co.categories.length || !co.approx_skus.trim() || !(Number(co.avg_price) > 0)) {
+      toast('Section 4: Select categories, approx SKUs & average price.'); return;
+    }
+    if (!po.min_shelf_life.trim() || !po.accept_7day_returns || !sf.authenticity_agreement) {
+      toast('Section 5: Enter shelf life and accept both Return & Authenticity pledges.'); return;
+    }
+    if (!pd.bank_name.trim() || !pd.account_holder_name.trim() || !/^[A-Za-z0-9]{6,34}$/.test(cleanAcct) || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      toast('Section 6: Enter valid bank name, account holder, account number & 11-char IFSC.'); return;
+    }
+    sf.submitting = true; render();
+    try {
+      const res = await apiApplyForPartner({
+        role: 'seller',
+        name: bo.brand_name.trim(),
+        phone: bo.mobile.trim(),
+        city: wh.city.trim(),
+        price: Number(co.avg_price),
+        description: `${bo.legal_business_name.trim()} (${tx.seller_type})`,
+        seller_application: {
+          business_owner: { ...bo, brand_name: bo.brand_name.trim(), legal_business_name: bo.legal_business_name.trim(), contact_name: bo.contact_name.trim(), mobile: bo.mobile.trim(), email: bo.email.trim() },
+          tax_authenticity: { ...tx, pan_number: cleanPan, gstin: (tx.gstin || '').trim().toUpperCase() },
+          warehouse_pickup: { ...wh, address: wh.address.trim(), city: wh.city.trim(), state: wh.state.trim(), pin_code: wh.pin_code.trim(), pickup_contact_name: wh.pickup_contact_name.trim(), pickup_contact_phone: wh.pickup_contact_phone.trim() },
+          catalog_ops: { ...co, approx_skus: co.approx_skus.trim(), avg_price: Number(co.avg_price), website_or_instagram: (co.website_or_instagram || '').trim() },
+          policies: { ...po, min_shelf_life: po.min_shelf_life.trim() },
+          payment_details: { bank_name: pd.bank_name.trim(), account_holder_name: pd.account_holder_name.trim(), account_number: cleanAcct, ifsc_code: cleanIfsc, upi_id: (pd.upi_id || '').trim(), bank_proof: pd.bank_proof || [] },
+          authenticity_agreement: true,
+        },
+      });
+      if (!state.partnerDrafts) state.partnerDrafts = [];
+      state.partnerDrafts.unshift(res);
+      state.sellerRegForm = null;
+      toast('Seller application submitted for review!');
+      await loadPartnerData();
+    } catch (err) {
+      sf.submitting = false; render();
+      toast(err.message || 'Failed to submit seller application');
+    }
+  }
   else if(f.id === 'partner-apply-form'){
     try {
       const docs = String(d.get('documents')||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -7430,6 +8089,27 @@ document.addEventListener('focusout', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.dataset.specField) {
+    const form = ensureSpecialistRegForm();
+    const parts = e.target.dataset.specField.split('.');
+    if (parts.length === 2 && form[parts[0]]) {
+      form[parts[0]][parts[1]] = parts[1] === 'ifsc_code' ? e.target.value.toUpperCase() : e.target.value;
+    } else if (parts.length === 1) {
+      form[parts[0]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    }
+    return;
+  }
+  if (e.target.dataset.sellerField) {
+    const form = ensureSellerRegForm();
+    const parts = e.target.dataset.sellerField.split('.');
+    if (parts.length === 2 && form[parts[0]]) {
+      const upper = parts[1] === 'ifsc_code' || parts[1] === 'pan_number' || parts[1] === 'gstin';
+      form[parts[0]][parts[1]] = e.target.type === 'checkbox' ? e.target.checked : (upper ? e.target.value.toUpperCase() : e.target.value);
+    } else if (parts.length === 1) {
+      form[parts[0]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    }
+    return;
+  }
   if (e.target.dataset.salonField) {
     const form = ensureSalonRegForm();
     const [sec, key] = e.target.dataset.salonField.split('.');
@@ -7543,6 +8223,27 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.dataset.specField) {
+    const form = ensureSpecialistRegForm();
+    const parts = e.target.dataset.specField.split('.');
+    if (parts.length === 2 && form[parts[0]]) {
+      form[parts[0]][parts[1]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    } else if (parts.length === 1) {
+      form[parts[0]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    }
+    return;
+  }
+  if (e.target.dataset.sellerField) {
+    const form = ensureSellerRegForm();
+    const parts = e.target.dataset.sellerField.split('.');
+    if (parts.length === 2 && form[parts[0]]) {
+      form[parts[0]][parts[1]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      if (e.target.dataset.sellerField === 'tax_authenticity.seller_type') render();
+    } else if (parts.length === 1) {
+      form[parts[0]] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    }
+    return;
+  }
   if (e.target.dataset.salonField || e.target.dataset.salonService || e.target.dataset.salonStaff) {
     const form = ensureSalonRegForm();
     if (e.target.dataset.salonField) {
@@ -7562,10 +8263,11 @@ document.addEventListener('change', async e => {
   if (e.target.classList.contains('salon-file-input')) {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+    const formScope = e.target.dataset.uploadForm || 'salon';
     const bucket = e.target.dataset.uploadBucket;
     const idx = e.target.dataset.uploadIdx === '' ? null : Number(e.target.dataset.uploadIdx);
     const multiple = e.target.dataset.uploadMultiple === '1';
-    const form = ensureSalonRegForm();
+    const form = formScope === 'specialist' ? ensureSpecialistRegForm() : formScope === 'seller' ? ensureSellerRegForm() : ensureSalonRegForm();
     form.uploadingKey = idx === null ? bucket : `${bucket}:${idx}`;
     render();
     try {
@@ -7574,8 +8276,16 @@ document.addEventListener('change', async e => {
         const res = await apiUploadPartnerFile(file, bucket);
         uploaded.push(res);
       }
-      const existing = multiple ? [...getSalonRegFilesAt(form, bucket, idx)] : [];
-      setSalonRegFilesAt(form, bucket, multiple ? [...existing, ...uploaded] : [uploaded[0]], idx);
+      if (formScope === 'specialist') {
+        const existing = multiple ? [...getSpecRegFilesAt(form, bucket)] : [];
+        setSpecRegFilesAt(form, bucket, multiple ? [...existing, ...uploaded] : [uploaded[0]]);
+      } else if (formScope === 'seller') {
+        const existing = multiple ? [...getSellerRegFilesAt(form, bucket)] : [];
+        setSellerRegFilesAt(form, bucket, multiple ? [...existing, ...uploaded] : [uploaded[0]]);
+      } else {
+        const existing = multiple ? [...getSalonRegFilesAt(form, bucket, idx)] : [];
+        setSalonRegFilesAt(form, bucket, multiple ? [...existing, ...uploaded] : [uploaded[0]], idx);
+      }
       toast(`Uploaded ${uploaded.length} file${uploaded.length > 1 ? 's' : ''}`);
     } catch (err) {
       toast(err.message || 'File upload failed');

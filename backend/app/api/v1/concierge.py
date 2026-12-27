@@ -17,7 +17,10 @@ from backend.app.schemas.concierge import (
     ConciergeChatRequest,
     ConciergeChatResponse,
 )
-from backend.app.services.ai_concierge_service import generate_gemini_concierge_reply
+from backend.app.services.ai_concierge_service import (
+    detect_mentioned_city,
+    generate_gemini_concierge_reply,
+)
 
 router = APIRouter()
 concierge_limiter = RateLimiter(requests=20, window_seconds=300, prefix="concierge_ai")
@@ -114,6 +117,23 @@ def _book_action(svc: Service) -> ConciergeAction:
     )
 
 
+def _out_of_city_service_reply(effective_city: str, context_wa: str) -> ConciergeChatResponse:
+    return ConciergeChatResponse(
+        reply=(
+            f"GlamGo at-home beauty services are currently available in **Bengaluru only** — "
+            f"we haven't launched doorstep services in **{effective_city}** yet. "
+            "You can switch to Bengaluru to browse treatments, or shop our Beauty Store which delivers across India."
+        ),
+        actions=[
+            ConciergeAction(label="Switch to Bengaluru", action="location-set", id="Indiranagar, Bengaluru"),
+            ConciergeAction(label="Explore Beauty Store", action="experience", id="shop"),
+            ConciergeAction(label="Chat on WhatsApp", url=context_wa),
+        ],
+        whatsapp_url=context_wa,
+        source="fallback",
+    )
+
+
 def _fallback_chat(
     db: Session,
     q: str,
@@ -124,6 +144,8 @@ def _fallback_chat(
     context_wa: str,
 ) -> ConciergeChatResponse:
     low = q.lower()
+    effective_city = detect_mentioned_city(q) or city or "Bengaluru"
+    is_bengaluru = effective_city.lower() == "bengaluru"
 
     if any(k in low for k in ("my booking", "my order", "my appointment", "booking status", "order status", "arrival pin", "track my", "track order")):
         if user is None:
@@ -175,6 +197,8 @@ def _fallback_chat(
             )
 
     if any(k in low for k in ("facial", "skin", "glow", "detan", "cleanup")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["skin", "facial", "glow", "detan", "cleanup"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -197,6 +221,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("hair", "blowout", "styling", "haircut", "beard", "trim")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         kw = ["hair", "beard", "haircut", "trim", "styling"] if audience == "men" else ["hair", "blowout", "styling"]
         matches = _query_services(db, kw, audience)
         svc = matches[0] if matches else None
@@ -218,6 +244,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("nail", "manicure", "pedicure")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["nail", "manicure", "pedicure"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -235,6 +263,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("makeup", "bridal", "wedding", "party")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["makeup", "bridal", "wedding"], audience)
         svc = matches[0] if matches else None
         pkg = (_query_services(db, ["package", "complete glow"], audience) or [None])[0]
@@ -255,6 +285,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("massage", "spa", "relax")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["spa", "massage", "relax"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -269,6 +301,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("wax", "waxing")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["wax"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -280,6 +314,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("thread", "brow")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["thread", "brow"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -291,6 +327,8 @@ def _fallback_chat(
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
     if any(k in low for k in ("package", "complete glow", "combo")):
+        if not is_bengaluru:
+            return _out_of_city_service_reply(effective_city, context_wa)
         matches = _query_services(db, ["package", "complete glow", "combo"], audience)
         svc = matches[0] if matches else None
         if svc:
@@ -342,7 +380,23 @@ def _fallback_chat(
         actions = [ConciergeAction(label="Chat on WhatsApp ↗", url=context_wa)]
         return ConciergeChatResponse(reply=reply, actions=actions, whatsapp_url=context_wa, source="fallback")
 
-    area_label = location or city or "your area"
+    if not is_bengaluru:
+        return ConciergeChatResponse(
+            reply=(
+                f"Welcome to GlamGo! At-home beauty services are currently available in **Bengaluru only** "
+                f"(not {effective_city} yet), while our Beauty Store delivers across India. "
+                "Switch to Bengaluru to explore at-home services, or browse beauty products below."
+            ),
+            actions=[
+                ConciergeAction(label="Switch to Bengaluru", action="location-set", id="Indiranagar, Bengaluru"),
+                ConciergeAction(label="Explore Beauty Store", action="experience", id="shop"),
+                ConciergeAction(label="Chat on WhatsApp", url=context_wa),
+            ],
+            whatsapp_url=context_wa,
+            source="fallback",
+        )
+
+    area_label = location or city or "Bengaluru"
     top_services = _query_services(db, [], audience, limit=2)
     reply = (
         f"I'm delighted to assist you with GlamGo! We offer certified at-home beauty treatments, "
@@ -377,7 +431,7 @@ def concierge_chat(
     q = payload.message.strip()
     audience = _normalize_audience(payload.audience)
     location = (payload.location or "").strip()
-    city = (payload.city or (location.split(",")[-1].strip() if location else "") or "Mumbai").strip()
+    city = (payload.city or (location.split(",")[-1].strip() if location else "") or "Bengaluru").strip()
 
     wa_note = f"Hi GlamGo ({city})! Connecting from AI Concierge about: {q[:120]}"
     context_wa = _wa_url(wa_note)
