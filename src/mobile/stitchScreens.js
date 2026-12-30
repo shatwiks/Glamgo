@@ -145,6 +145,7 @@ export function renderStitchServiceDetail({ service, state, userCity, reviewsHtm
     );
   }
   const saved = (state.wishlist || []).includes(service.id);
+  const inBengaluru = String(userCity || '').trim().toLowerCase() === 'bengaluru';
   const steps = service.category === 'Hair'
     ? ['Consultation & Scalp Prep', 'Nourishing Mask & Steam', 'Precision Styling & Blowout', 'Anti-Frizz Serum Seal']
     : service.category === 'Spa'
@@ -161,8 +162,11 @@ export function renderStitchServiceDetail({ service, state, userCity, reviewsHtm
         '</div>' +
       '</div>' +
       '<div class="st-body" style="padding-top:4px">' +
+        (!inBengaluru
+          ? '<div class="st-city-notice" role="status"><p><strong>Bengaluru only:</strong> At-home beauty rituals are currently available only in Bengaluru. Switch to Bengaluru to book, or browse Salons &amp; the Beauty Store in ' + esc(userCity || 'your city') + '.</p></div>'
+          : '') +
         '<div>' +
-          '<span class="st-eyebrow">AT-HOME ' + esc(service.category || 'RITUAL').toUpperCase() + ' &middot; ' + esc(userCity).toUpperCase() + '</span>' +
+          '<span class="st-eyebrow">AT-HOME ' + esc(service.category || 'RITUAL').toUpperCase() + ' &middot; BENGALURU</span>' +
           '<h1 style="margin:6px 0;font-family:var(--serif);font-size:32px;line-height:1.1;font-weight:500">' + esc(service.name) + '</h1>' +
           '<p class="st-tabular" style="margin:0;font-size:13.5px;color:var(--st-ink-2)">' +
             esc(service.duration || '60 min') + ' &middot; ' + esc(service.rating || '4.9') + '★' + (Number(service.reviews || 0) > 0 ? ' (' + esc(service.reviews) + ' reviews)' : '') + ' &middot; <strong style="color:var(--st-ink)">' + money(service.price) + '</strong>' +
@@ -199,9 +203,11 @@ export function renderStitchServiceDetail({ service, state, userCity, reviewsHtm
       '<footer class="st-sticky-cta">' +
         '<div>' +
           '<strong class="st-tabular" style="display:block;font-size:18px;font-weight:700">' + money(service.price) + '</strong>' +
-          '<small class="st-tabular" style="font-size:11.5px;color:var(--st-ink-2)">' + esc(service.duration || '60 min') + ' &middot; At Home</small>' +
+          '<small style="font-size:11.5px;color:var(--st-ink-2)" class="st-tabular">' + esc(service.duration || '60 min') + ' &middot; At Home</small>' +
         '</div>' +
-        '<button type="button" class="st-primary-btn" style="flex:1;height:46px;font-size:14px" data-action="book-home" data-id="' + esc(service.id) + '">Choose Specialist &amp; Time</button>' +
+        (inBengaluru
+          ? '<button type="button" class="st-primary-btn" style="flex:1;height:46px;font-size:14px" data-action="book-home" data-id="' + esc(service.id) + '">Choose Specialist &amp; Time</button>'
+          : '<button type="button" class="st-primary-btn" style="flex:1;height:46px;font-size:14px" data-action="location-set" data-id="Indiranagar, Bengaluru">Switch to Bengaluru</button>') +
       '</footer>' +
     '</div>'
   );

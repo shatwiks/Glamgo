@@ -85,6 +85,7 @@ import {
   apiValidateCoupon,
   apiCreateOrder,
   apiGetMyOrders,
+  apiCancelOrder,
   apiGetPartnerOverview,
   apiGetPartnerDrafts,
   apiCreatePartnerDraft,
@@ -3165,7 +3166,7 @@ function trackingPage(){
       `).join('') + '</div>';
   }
 
-  return '<main class="tracking-page">'+backButton('orders','Back to orders')+'<div class="page-heading"><p class="eyebrow">ORDER '+esc(o.id)+'</p><h1>Your order journey.</h1><p>Placed '+formatDate(o.date)+' · '+money(o.total)+' · Payment: '+esc(o.payment_method||'')+' ('+esc(o.payment_status||'pending')+')</p></div><div class="tracking-card"><div class="tracking-steps">'+[['Order placed','Your order is confirmed and being prepared.'],['Packed with care','Our seller is preparing your beauty essentials.'],['On its way','You will receive a delivery update here.'],['Delivered','Enjoy your new favourites.']].map((x,i)=>'<div class="'+(i<=activeStepIdx?'active':'')+'"><span>'+icon(i<=activeStepIdx?'check':'bag',17)+'</span><div><strong>'+x[0]+'</strong><p>'+x[1]+'</p></div></div>').join('')+'</div><div class="tracking-items">'+(packagesHtml || ('<h3>In this order</h3>'+(o.items||[]).map(i=>'<p>'+esc(i.name)+(i.variant_name?' ('+esc(i.variant_name)+')':'')+' × '+i.qty+'</p>').join('')))+'<p style="margin-top:16px;"><strong>Delivery address</strong><br>'+esc(o.address?.text||state.addresses[0]?.text||'')+'</p></div></div></main>';
+  return '<main class="tracking-page">'+backButton('orders','Back to orders')+'<div class="page-heading"><p class="eyebrow">ORDER '+esc(o.id)+'</p><h1>Your order journey.</h1><p>Placed '+formatDate(o.date)+' · '+money(o.total)+' · Payment: '+esc(o.payment_method||'')+' ('+esc(o.payment_status||'pending')+')</p>'+(String(o.status||'').toLowerCase()==='placed'?'<button type="button" class="btn btn-outline btn-sm" style="margin-top:10px" data-action="cancel-order" data-id="'+esc(o.id)+'">Cancel order</button>':'')+'</div><div class="tracking-card"><div class="tracking-steps">'+[['Order placed','Your order is confirmed and being prepared.'],['Packed with care','Our seller is preparing your beauty essentials.'],['On its way','You will receive a delivery update here.'],['Delivered','Enjoy your new favourites.']].map((x,i)=>'<div class="'+(i<=activeStepIdx?'active':'')+'"><span>'+icon(i<=activeStepIdx?'check':'bag',17)+'</span><div><strong>'+x[0]+'</strong><p>'+x[1]+'</p></div></div>').join('')+'</div><div class="tracking-items">'+(packagesHtml || ('<h3>In this order</h3>'+(o.items||[]).map(i=>'<p>'+esc(i.name)+(i.variant_name?' ('+esc(i.variant_name)+')':'')+' × '+i.qty+'</p>').join('')))+'<p style="margin-top:16px;"><strong>Delivery address</strong><br>'+esc(o.address?.text||state.addresses[0]?.text||'')+'</p></div></div></main>';
 }
 
 let partnerLoadSequence = 0;
@@ -3182,13 +3183,29 @@ async function loadPartnerData(){
         const drafts = await apiGetPartnerDrafts(role);
         if(!isCurrent()) return;
         state.partnerDrafts = drafts;
-        state.partnerDataReady = true;
+        const hasApproved = Array.isArray(drafts) && drafts.some(d => String(d.status || '').toUpperCase() === 'APPROVED');
+        if (hasApproved) {
+          try {
+            const me = await apiGetMe();
+            if (!isCurrent()) return;
+            if (me && me.role && me.role !== 'customer') {
+              state.user = { ...state.user, ...me };
+              state.partnerTab = 'Overview';
+              persist();
+            }
+          } catch {}
+        }
+        if (state.user?.role === 'customer') {
+          state.partnerDataReady = true;
+          render();
+          return;
+        }
       } catch {
         if(!isCurrent()) return;
         state.partnerDataError = 'Your application status could not be loaded. Please try again.';
+        render();
+        return;
       }
-      render();
-      return;
     }
     const [overviewRes, draftsRes, finRes] = await Promise.allSettled([
       apiGetPartnerOverview(role),
@@ -3334,6 +3351,7 @@ function partnerPage(){
   } else if(tab.toLowerCase().includes('registration') || tab === 'Partner application'){
     const drafts = (state.partnerDrafts || []).filter(d => (d.role || '').toLowerCase() === role.toLowerCase() || (d.role || '') === role);
     const pendingDraft = drafts.find(d => d.status === 'PENDING');
+    const approvedDraft = drafts.find(d => String(d.status || '').toUpperCase() === 'APPROVED');
     const regConfig = role === 'Salon Owner' ? {
       title: 'Salon & Studio Registration',
       subtitle: 'Register your physical salon or parlour to accept in-salon bookings and manage your team.',
@@ -3397,7 +3415,13 @@ function partnerPage(){
           '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">'+regConfig.subtitle+'</p>' +
         '</div>' +
       '</div>' +
-      (state.user?.role === 'customer' && !state.partnerDataReady ? '<div class="dash-empty"><strong>Checking your application</strong><p>'+(state.partnerDataError ? 'Please retry to see your application status.' : 'Loading your application status…')+'</p></div>' : pendingDraft ?
+      (state.user?.role === 'customer' && !state.partnerDataReady ? '<div class="dash-empty"><strong>Checking your application</strong><p>'+(state.partnerDataError ? 'Please retry to see your application status.' : 'Loading your application status…')+'</p></div>' : approvedDraft ?
+        '<div style="background:var(--ivory);border:1px solid var(--champagne);padding:24px;margin-top:20px">' +
+          '<span class="badge badge-approved">APPLICATION APPROVED</span>' +
+          '<h4 style="font-family:var(--serif);font-size:24px;margin:12px 0 6px">'+esc(approvedDraft.name)+'</h4>' +
+          '<p style="color:var(--muted);font-size:12px;line-height:1.6">Your '+esc(approvedDraft.role)+' workspace is approved and ready. Open your Partner Studio to manage listings, bookings, and payouts.</p>' +
+          '<button type="button" class="btn btn-primary" style="margin-top:14px" data-action="partner-refresh">Open Partner Studio '+icon('arrow',16)+'</button>' +
+        '</div>' : pendingDraft ?
         '<div style="background:var(--ivory);border:1px solid var(--champagne);padding:24px;margin-top:20px">' +
           '<span class="badge badge-pending">APPLICATION UNDER REVIEW</span>' +
           '<h4 style="font-family:var(--serif);font-size:24px;margin:12px 0 6px">'+esc(pendingDraft.name)+'</h4>' +
@@ -4687,6 +4711,16 @@ async function pollWaOnce() {
       toast(`Welcome back, ${(authRes.name || 'Guest').split(' ')[0]}`);
       return;
     }
+    if (res?.status === 'rejected') {
+      stopWaPolling();
+      state.authWaStage = 'request';
+      state.authWaSessionId = '';
+      state.authWaCode = '';
+      state.authWaUrl = '';
+      state.authError = res.detail || 'WhatsApp sign-in is unavailable for this number. Please use Email OTP or Password.';
+      render();
+      return;
+    }
     if (res?.status === 'expired') {
       stopWaPolling();
       state.authWaStage = 'request';
@@ -5409,6 +5443,18 @@ async function action(el){
       toast('Booking cancelled');
       await loadAdminData();
     } catch(err){ toast(err.message || 'Could not cancel booking'); }
+  }
+  else if(a==='cancel-order'){
+    if(!confirm('Cancel order #'+id+'?')) return;
+    try {
+      await apiCancelOrder(id);
+      const [freshOrders, rw] = await Promise.allSettled([apiGetMyOrders(), apiGetRewards()]);
+      if (freshOrders.status === 'fulfilled') state.orders = freshOrders.value;
+      if (rw.status === 'fulfilled' && rw.value) state.walletCredits = Number(rw.value.wallet_credits || 0);
+      persist();
+      render();
+      toast('Order cancelled');
+    } catch(err){ toast(err.message || 'Could not cancel order'); }
   }
   else if(a==='admin-cancel-order'){
     if(!confirm('Cancel order #'+id+'? Only placed/packed orders can be cancelled.')) return;

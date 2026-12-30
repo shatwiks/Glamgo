@@ -156,7 +156,7 @@ def test_whatsapp_login_unconfigured_and_full_flow(monkeypatch):
         assert st2.status_code == 200
         assert st2.json() == {"status": "expired"}
 
-        # 8. Admin phone number cannot verify via WhatsApp
+        # 8. Admin phone number is rejected cleanly (never left hanging in pending)
         start_adm = client.post("/api/v1/auth/whatsapp/start").json()
         adm_body = _wa_payload("919999900001", f"Verify my GlamGo login: {start_adm['code']}", "Admin Spoof")
         adm_hook = client.post(
@@ -167,7 +167,33 @@ def test_whatsapp_login_unconfigured_and_full_flow(monkeypatch):
         assert adm_hook.status_code == 200
         st_adm = client.get(f"/api/v1/auth/whatsapp/status/{start_adm['session_id']}")
         assert st_adm.status_code == 200
-        assert st_adm.json()["status"] == "pending"
+        assert st_adm.json()["status"] == "rejected"
+
+        # 9. Deactivated user phone number is rejected and NEVER auto-creates a new account
+        banned = User(
+            email="banned@wa.test",
+            full_name="Banned User",
+            phone="+919822233344",
+            hashed_password="x",
+            role=UserRole.CUSTOMER,
+            is_active=False,
+        )
+        db.add(banned)
+        db.commit()
+        user_count_before = db.query(User).count()
+
+        start_ban = client.post("/api/v1/auth/whatsapp/start").json()
+        ban_body = _wa_payload("919822233344", f"Verify my GlamGo login: {start_ban['code']}", "Banned Bypass")
+        ban_hook = client.post(
+            "/api/v1/auth/whatsapp/webhook",
+            content=ban_body,
+            headers={"Content-Type": "application/json", "X-Hub-Signature-256": _sign(ban_body, "meta-app-secret-xyz")},
+        )
+        assert ban_hook.status_code == 200
+        st_ban = client.get(f"/api/v1/auth/whatsapp/status/{start_ban['session_id']}")
+        assert st_ban.status_code == 200
+        assert st_ban.json()["status"] == "rejected"
+        assert db.query(User).count() == user_count_before
     finally:
         app.dependency_overrides.clear()
         db.close()

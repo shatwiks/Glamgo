@@ -79,7 +79,23 @@ def update_profile(
     if data.name is not None:
         user.full_name = data.name.strip()
     if data.phone is not None:
-        user.phone = data.phone.strip()
+        raw_phone = data.phone.strip()
+        norm_phone = "".join(ch for ch in raw_phone if ch.isdigit())
+        if len(norm_phone) > 10 and norm_phone.startswith("91"):
+            norm_phone = norm_phone[-10:]
+        if len(norm_phone) >= 7:
+            last4 = norm_phone[-4:]
+            cands = db.query(User).filter(User.id != user.id, User.phone.isnot(None), User.phone.ilike(f"%{last4}%")).all()
+            for cand in cands:
+                cd = "".join(ch for ch in (cand.phone or "") if ch.isdigit())
+                if len(cd) > 10 and cd.startswith("91"):
+                    cd = cd[-10:]
+                if cd == norm_phone:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="This mobile number is already linked to another account.",
+                    )
+        user.phone = raw_phone
     if data.email is not None:
         norm_email = data.email.strip().lower()
         if norm_email != (user.email or "").lower():
@@ -113,12 +129,15 @@ def add_address(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    make_default = bool(addr.is_default)
+    if make_default:
+        db.query(Address).filter(Address.user_id == user.id, Address.is_default == True).update({"is_default": False})  # noqa: E712
     new_addr = Address(
         user_id=user.id,
         label=addr.label.strip(),
         text=addr.text.strip(),
         city=addr.city.strip() if addr.city else "Bengaluru",
-        is_default=addr.is_default or False
+        is_default=make_default
     )
     db.add(new_addr)
     db.commit()

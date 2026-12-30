@@ -4,6 +4,41 @@
 
 ---
 
+## Prompt Entry — `2026-12-31`: Final Production Audit & Remediation (Waves 1–6)
+
+**Objective & Timestamp:** Execute the complete 6-wave GlamGo Final Production Audit & Remediation Plan across Backend and Web/Mobile-Web, verify all suites, and prepare commit/push to `origin/release/54ba3db` (`2026-12-31T03:25+05:30`).
+
+### Modified Files (Backend + Web)
+- **Models & Migrations:**
+  - `backend/app/models/catalog.py`: Added `Salon.is_active` (`Boolean`, default `True`, non-null).
+  - `backend/app/models/booking.py`: Added `Booking.arrival_verified_at` (`DateTime`, nullable).
+  - `backend/app/models/user.py`: Added `WhatsAppLoginChallenge.failure_reason` (`String(255)`, nullable) and documented `rejected` status.
+  - `backend/app/core/database.py`: Added startup migrations/DDL for `salons.is_active`, `bookings.arrival_verified_at`, and `whatsapp_login_challenges.failure_reason`; removed duplicate `CREATE TABLE whatsapp_login_challenges` block.
+- **Uploads, Live Catalog Hygiene & Bengaluru-Only Parity:**
+  - `backend/app/services/catalog_hygiene.py`: Soft-deactivated blocked salons with bookings, unverified Admin-owned `ProfessionalProfile`s & their custom services (`ps-4-*`), forced all active at-home services (`salon_id IS NULL`) to `"Bengaluru"`, and backfilled `PartnerUpload.is_public = True` for public catalog-referenced uploads.
+  - `backend/app/api/v1/salons.py`, `services.py`, `products.py`, `professionals.py`, `api.py`: Filtered `is_active == True` / `is_verified == True`, overlaid live review stats onto `menu_services` and professionals (cache key `v4`), and delegated catalog endpoints cleanly.
+  - `backend/app/api/v1/concierge.py` & `backend/app/services/ai_concierge_service.py`: Filtered inactive/test catalog entries from AI Concierge responses.
+- **Commerce, Multi-Variant Stock, Wallet Credits, Cancellations & Bookings:**
+  - `backend/app/schemas/catalog.py` *(fixed missing `Field` import during verification)*, `partner.py`, `order.py`: Enforced `price > 0`, `old >= 0`, `stock >= 0`; added optional `variant_name` on `SellerStockUpdate` and `apply_wallet_credit` / `wallet_credit_applied` on order schemas.
+  - `backend/app/api/v1/orders.py`: Exposed `wallet_credit_applied`, prioritized default address, forwarded `apply_wallet_credit`, and added `POST /api/v1/orders/{order_id}/cancel`.
+  - `backend/app/services/commerce_service.py`: Added centralized `CommerceService.cancel_order()` (atomic restock + audit log + escrow `CLAWBACK_REFUND` + wallet restore + `refund_pending` + cache invalidation + push via `PushService` import); split return refunds across gateway + wallet credits and handled 100% wallet-paid returns (`gateway_refund_paise <= 0`) directly with escrow reversal and `refund_status = "WALLET_CREDITED"` (no HTTP 400); restored `wallet_credit_applied` on reservation expiry.
+  - `backend/app/api/v1/bookings.py`: Validated booking `type`, isolated `type="salon"` staff checks strictly to salon scope, blocked salon menu services from home booking, filtered home auto-dispatch to verified Bengaluru specialists, redacted `arrival_otp` for non-customers, blocked status mutations on terminal (`COMPLETED`/`CANCELLED`) bookings, set `refund_pending` on paid cancel, and made `verify-arrival-otp` idempotent.
+  - `backend/app/api/v1/partners.py`: Expanded `PUBLIC_UPLOAD_CATEGORIES` (`product_image`, `product_photo`, `service_image`, `service_photo`, `profile_photo`, `catalog_image`), fixed `services_count` `0` fallback, scoped seller overview/orders to `SubOrder.seller_id`, restricted `POST /partners/apply` to `CUSTOMER`, invalidated catalog cache on pro service edits, forced `"Bengaluru"` on custom pro services, replaced `./assets/...` fallbacks with HTTPS URLs, deduplicated variants, fixed `PATCH /seller/products/{id}/stock` (targeted `variant_name` or even `divmod` distribution), preserved `payload.stock` on `add_seller_variant`, routed cancel through `CommerceService.cancel_order`, and fixed `get_partner_financials`.
+- **Auth Security, Admin Governance & Reviews:**
+  - `backend/app/api/v1/auth.py` & `users.py`: Blocked deactivated users from bypassing suspension via Mobile OTP/WhatsApp using normalized 10-digit phone lookup across all users; enforced phone uniqueness; marked ambiguous/admin/inactive WhatsApp challenges `"rejected"` with `failure_reason`; namespaced OTP hashes (`sms:` vs `email:`); cleared prior `is_default` flags when adding a new default address.
+  - `backend/app/api/v1/admin.py`: Soft-deactivated salons with bookings, added `_deactivate_partner_assets()` on user suspend/role change, added Pune/Hyderabad/Chennai/Kolkata coords, seeded salons with `reviews=0`, sent push notifications on draft approve/reject, and delegated `admin_cancel_order` to `CommerceService.cancel_order`.
+  - `backend/app/api/v1/reviews.py`: Added `RateLimiter(10, 300)`, supported `item_type="professional"`, validated target existence (`404`), enforced 1 review per `(user_id, item_type, item_id)` via upsert, and recomputed live aggregates.
+- **Web / Mobile-Web & Tests:**
+  - `src/mobile/stitchScreens.js`: Added Bengaluru-only guard + `Switch to Bengaluru` CTA in `renderStitchServiceDetail`.
+  - `src/api.js` & `src/app.js`: Added `apiCancelOrder()`, `Cancel order` tracking action, automatic `/auth/me` refresh + `Open Partner Studio` CTA on `APPROVED` drafts, and WhatsApp `rejected` status handling.
+  - `backend/tests/test_whatsapp_login.py` & `backend/tests/test_qa_remediation.py`: Updated admin rejection test, added deactivated-user bypass test, and added 6 Wave 1–5 regression tests (fixed test fixture `SellerEscrowRecord`/`SubOrder` kwargs and `db.expire_all()`).
+
+### Verification Results
+- `pytest backend/tests/test_qa_remediation.py backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` (temp SQLite DB inside `branch-release-54ba3db`) — **18 passed, 1 failed** (wallet-only return `NameError: sub`), followed by `sub -> suborder` fix and `-k test_wallet_only_return_approval_credits_wallet_without_400`: **1 passed** (`PYTEST_SINGLE_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **4.01s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2026-12-27`: 6-Section Specialist & Product Seller Onboarding + Push & Live Release
 
 **Objective & Timestamp:** Upgrade Specialist (at-home beauty professional) and Product Seller (beauty brand / authorised distributor) registration from the legacy 7-field form to structured 6-section onboarding flows matching the Salon Owner onboarding quality across backend, web, and Admin Application Inspector, plus commit & push all pending QA, WhatsApp 1-tap login, and onboarding changes to `origin/release/54ba3db` (`2026-12-27T21:55+05:30`).

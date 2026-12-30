@@ -106,11 +106,15 @@ def build_catalog_context(
 
     city_services = [s for s in svc_aud_rows if _matches_city(s.cities, "Bengaluru")] if is_bengaluru else []
 
-    sal_q = db.query(Salon).options(selectinload(Salon.menu_services))
+    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
+    sal_q = db.query(Salon).filter(Salon.is_active == True).options(selectinload(Salon.menu_services))  # noqa: E712
     sal_aud = _audience_filter(Salon, norm_aud)
     if sal_aud is not None:
         sal_q = sal_q.filter(sal_aud)
-    all_salons = sal_q.order_by(Salon.rating.desc()).all()
+    all_salons = [
+        s for s in sal_q.order_by(Salon.rating.desc()).all()
+        if not is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about)
+    ]
     city_salons = [s for s in all_salons if (s.city or "").strip().lower() == effective_city.lower()]
 
     prod_q = db.query(Product).filter(Product.is_active == True, Product.stock > 0)

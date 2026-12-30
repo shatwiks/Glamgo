@@ -440,13 +440,13 @@ class SellerProductCreate(BaseModel):
     brand: str
     name: str
     category: str
-    price: float
-    old: Optional[float] = 0.0
+    price: float = Field(..., gt=0)
+    old: Optional[float] = Field(0.0, ge=0)
     img: str
     tag: Optional[str] = ""
     description: str
     ingredients: Optional[str] = None
-    stock: Optional[int] = 100
+    stock: Optional[int] = Field(100, ge=0)
     variants: Optional[List[str]] = []
 
 
@@ -455,8 +455,8 @@ class SellerProductUpdate(BaseModel):
     brand: Optional[str] = None
     name: Optional[str] = None
     category: Optional[str] = None
-    price: Optional[float] = None
-    old: Optional[float] = None
+    price: Optional[float] = Field(None, gt=0)
+    old: Optional[float] = Field(None, ge=0)
     img: Optional[str] = None
     tag: Optional[str] = None
     description: Optional[str] = None
@@ -464,12 +464,13 @@ class SellerProductUpdate(BaseModel):
 
 
 class SellerStockUpdate(BaseModel):
-    stock: int
+    stock: int = Field(..., ge=0)
+    variant_name: Optional[str] = None
 
 
 class ProductVariantCreate(BaseModel):
     name: str
-    stock: Optional[int] = 50
+    stock: Optional[int] = Field(50, ge=0)
 
 
 class PartnerBookingStatusUpdate(BaseModel):

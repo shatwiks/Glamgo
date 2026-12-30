@@ -63,48 +63,13 @@ def catalog_services(
     audience: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    from backend.app.models.catalog import Service
-    from sqlalchemy.orm import selectinload
-    from backend.app.services.cache_service import cache_service
-    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
-
-    cache_key = f"glamgo:catalog:services:v5:{category}:{query}:{city}:{audience}"
-    cached = cache_service.get(cache_key)
-    if cached is not None:
-        return cached
-
-    q = db.query(Service).options(selectinload(Service.owner_professional)).filter(
-        Service.is_active == True,
-        Service.salon_id.is_(None),
+    return services.get_services(
+        category=category,
+        query=query,
+        city=city,
+        audience=audience,
+        db=db,
     )
-    if category and category.lower() != "all":
-        q = q.filter(Service.category.ilike(category))
-    if query:
-        q = q.filter((Service.name.ilike(f"%{query}%")) | (Service.desc.ilike(f"%{query}%")))
-    if audience:
-        aud = audience.strip().lower()
-        if aud == "men":
-            q = q.filter(Service.audience.in_(["men", "unisex"]))
-        elif aud == "women":
-            q = q.filter(Service.audience.in_(["women", "unisex", "unspecified"]))
-        elif aud == "unisex":
-            q = q.filter(Service.audience == "unisex")
-        elif aud not in ("all", "*"):
-            q = q.filter(Service.audience == aud)
-
-    items = [
-        ServiceResponse.model_validate(s).model_dump()
-        for s in q.all()
-        if not is_known_test_catalog_entry(kind="service", item_id=s.id, name=s.name)
-    ]
-    if city and city.strip():
-        city_lower = city.strip().lower()
-        items = [
-            item for item in items
-            if city_lower in [c.strip().lower() for c in (item.get("cities") or [])]
-        ]
-    cache_service.set(cache_key, items, ttl=300)
-    return items
 
 
 @catalog_router.get("/professionals", response_model=List[ProfessionalResponse])
@@ -114,38 +79,12 @@ def catalog_professionals(
     audience: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    from backend.app.models.catalog import ProfessionalProfile
-    from backend.app.services.cache_service import cache_service
-    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
-
-    cache_key = f"glamgo:catalog:professionals:v4:{specialty}:{city}:{audience}"
-    cached = cache_service.get(cache_key)
-    if cached is not None:
-        return cached
-
-    q = db.query(ProfessionalProfile).filter(ProfessionalProfile.is_verified == True)
-    if specialty:
-        q = q.filter(ProfessionalProfile.specialty.ilike(f"%{specialty}%"))
-    if city and city.strip():
-        q = q.filter(ProfessionalProfile.city.ilike(city.strip()))
-    if audience:
-        aud = audience.strip().lower()
-        if aud == "men":
-            q = q.filter(ProfessionalProfile.audience.in_(["men", "unisex"]))
-        elif aud == "women":
-            q = q.filter(ProfessionalProfile.audience.in_(["women", "unisex", "unspecified"]))
-        elif aud == "unisex":
-            q = q.filter(ProfessionalProfile.audience == "unisex")
-        elif aud not in ("all", "*"):
-            q = q.filter(ProfessionalProfile.audience == aud)
-
-    items = [
-        ProfessionalResponse.model_validate(p).model_dump()
-        for p in q.all()
-        if not is_known_test_catalog_entry(kind="professional", item_id=p.id, name=p.name)
-    ]
-    cache_service.set(cache_key, items, ttl=300)
-    return items
+    return professionals.get_professionals(
+        specialty=specialty,
+        city=city,
+        audience=audience,
+        db=db,
+    )
 
 
 @catalog_router.get("/products/{product_id}/offers")

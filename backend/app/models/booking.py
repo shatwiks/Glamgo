@@ -28,6 +28,7 @@ class Booking(Base):
     razorpay_order_id = Column(String(100), index=True, nullable=True)
     idempotency_key = Column(String(100), index=True, nullable=True)
     arrival_otp = Column(String(6), nullable=True)
+    arrival_verified_at = Column(DateTime, nullable=True)
     addons_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

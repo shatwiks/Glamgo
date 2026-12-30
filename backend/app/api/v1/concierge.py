@@ -68,22 +68,29 @@ def _query_services(db: Session, keywords: List[str], audience: Optional[str], l
 
 
 def _query_salons(db: Session, location: Optional[str], audience: Optional[str], limit: int = 2) -> List[Salon]:
-    q = db.query(Salon).options(selectinload(Salon.menu_services))
+    from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
+    q = db.query(Salon).filter(Salon.is_active == True).options(selectinload(Salon.menu_services))  # noqa: E712
     aud_cond = _audience_filter(Salon, audience)
     if aud_cond is not None:
         q = q.filter(aud_cond)
     loc = (location or "").strip()
     if loc:
         city_token = loc.split(",")[-1].strip()
-        city_matches = q.filter(
-            or_(
-                Salon.city.ilike(f"%{city_token}%"),
-                Salon.area.ilike(f"%{loc}%"),
-            )
-        ).order_by(Salon.rating.desc()).limit(limit).all()
+        city_matches = [
+            s for s in q.filter(
+                or_(
+                    Salon.city.ilike(f"%{city_token}%"),
+                    Salon.area.ilike(f"%{loc}%"),
+                )
+            ).order_by(Salon.rating.desc()).all()
+            if not is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about)
+        ][:limit]
         if city_matches:
             return city_matches
-    return q.order_by(Salon.rating.desc()).limit(limit).all()
+    return [
+        s for s in q.order_by(Salon.rating.desc()).all()
+        if not is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about)
+    ][:limit]
 
 
 def _query_products(db: Session, keywords: List[str], audience: Optional[str], limit: int = 2) -> List[Product]:

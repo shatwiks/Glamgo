@@ -136,8 +136,24 @@ def get_salons(
         return cached
 
     has_coords = lat is not None and lng is not None
-    salons = db.query(Salon).options(selectinload(Salon.staff), selectinload(Salon.menu_services)).all()
+    salons = (
+        db.query(Salon)
+        .filter(Salon.is_active == True)  # noqa: E712
+        .options(selectinload(Salon.staff), selectinload(Salon.menu_services))
+        .all()
+    )
     review_stats = _load_salon_review_stats(db)
+    svc_review_stats_rows = (
+        db.query(Review.item_id, func.count(Review.id), func.avg(Review.rating))
+        .filter(func.lower(Review.item_type) == "service")
+        .group_by(Review.item_id)
+        .all()
+    )
+    svc_review_stats = {
+        str(iid): (int(cnt), round(float(avg), 1))
+        for iid, cnt, avg in svc_review_stats_rows
+        if iid is not None
+    }
     res = []
     for s in salons:
         if is_known_test_catalog_entry(kind="salon", item_id=s.id, name=s.name, about=s.about):
@@ -148,6 +164,11 @@ def get_salons(
             user_lng=lng if has_coords else None,
             review_stats=review_stats,
         )
+        for ms in data.get("menu_services") or []:
+            st = svc_review_stats.get(str(ms["id"]))
+            ms["reviews"] = st[0] if st is not None else 0
+            if st is not None and st[0] > 0:
+                ms["rating"] = st[1]
         if audience:
             aud = audience.strip().lower()
             item_aud = (data.get("audience") or "unspecified").lower()
@@ -194,11 +215,31 @@ def get_salons(
 
 @router.get("/{salon_id}", response_model=SalonResponse)
 def get_salon(salon_id: str, db: Session = Depends(get_db)):
-    salon = db.query(Salon).options(selectinload(Salon.staff), selectinload(Salon.menu_services)).filter(Salon.id == salon_id).first()
+    salon = (
+        db.query(Salon)
+        .options(selectinload(Salon.staff), selectinload(Salon.menu_services))
+        .filter(Salon.id == salon_id, Salon.is_active == True)  # noqa: E712
+        .first()
+    )
     if not salon:
         raise HTTPException(status_code=404, detail="Salon not found")
     review_stats = _load_salon_review_stats(db, salon_id=salon.id)
-    return format_salon(salon, review_stats=review_stats)
+    data = format_salon(salon, review_stats=review_stats)
+    svc_ids = [str(ms["id"]) for ms in (data.get("menu_services") or [])]
+    if svc_ids:
+        rows = (
+            db.query(Review.item_id, func.count(Review.id), func.avg(Review.rating))
+            .filter(func.lower(Review.item_type) == "service", Review.item_id.in_(svc_ids))
+            .group_by(Review.item_id)
+            .all()
+        )
+        smap = {str(iid): (int(cnt), round(float(avg), 1)) for iid, cnt, avg in rows if iid is not None}
+        for ms in data["menu_services"]:
+            st = smap.get(str(ms["id"]))
+            ms["reviews"] = st[0] if st is not None else 0
+            if st is not None and st[0] > 0:
+                ms["rating"] = st[1]
+    return data
 
 
 @router.post("/", response_model=SalonResponse)

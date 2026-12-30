@@ -91,6 +91,12 @@ PUBLIC_UPLOAD_CATEGORIES = {
     "specialist_portfolio",
     "seller_logo",
     "seller_catalog_sample",
+    "product_image",
+    "product_photo",
+    "service_image",
+    "service_photo",
+    "profile_photo",
+    "catalog_image",
 }
 MAX_DOC_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_BYTES = 25 * 1024 * 1024
@@ -335,7 +341,10 @@ def get_partner_overview(
 
         home_bookings = q.order_by(Booking.created_at.desc()).all()
         total_val = sum(b.price for b in home_bookings if b.status != BookingStatus.CANCELLED)
-        services_count = len(pro_profile.services) if pro_profile and pro_profile.services else db.query(Service).count()
+        services_count = len(
+            {s.id for s in (pro_profile.services or []) if getattr(s, "is_active", True)}
+            | {s.id for s in (pro_profile.custom_services or []) if getattr(s, "is_active", True)}
+        ) if pro_profile else 0
 
         return {
             "metrics": [
@@ -374,22 +383,39 @@ def get_partner_overview(
             ]
         }
     elif effective_role == "Product Seller":
-        q = db.query(Order).join(OrderItem).join(Product).filter(Product.seller_id == user.id) if user.role != UserRole.ADMIN else db.query(Order)
-        orders = q.order_by(Order.created_at.desc()).all()
-        total_val = sum(o.total for o in orders if o.status != OrderStatus.CANCELLED)
-        products_count = db.query(Product).filter(Product.seller_id == user.id).count() if user.role != UserRole.ADMIN else db.query(Product).count()
+        if user.role == UserRole.ADMIN:
+            orders = db.query(Order).order_by(Order.created_at.desc()).all()
+            total_val = sum(float(o.total or 0.0) for o in orders if o.status != OrderStatus.CANCELLED)
+            products_count = db.query(Product).count()
+            recent_orders = [
+                {"id": o.id, "total": o.total, "status": o.status.value, "items_count": len(o.items), "date": o.date}
+                for o in orders[:10]
+            ]
+            orders_count = len(orders)
+        else:
+            subs = db.query(SubOrder).filter(SubOrder.seller_id == user.id).order_by(SubOrder.created_at.desc()).all()
+            total_val = sum(float(s.total or 0.0) for s in subs if s.status != SubOrderStatus.CANCELLED)
+            products_count = db.query(Product).filter(Product.seller_id == user.id).count()
+            orders_count = len(subs)
+            recent_orders = [
+                {
+                    "id": s.id,
+                    "total": s.total,
+                    "status": s.status.value,
+                    "items_count": len(s.items or []),
+                    "date": s.parent_order.date if s.parent_order else (s.created_at.strftime("%Y-%m-%d") if s.created_at else ""),
+                }
+                for s in subs[:10]
+            ]
 
         return {
             "metrics": [
                 {"label": "Products", "value": products_count},
-                {"label": "Orders", "value": len(orders)},
+                {"label": "Orders", "value": orders_count},
                 {"label": "Sales revenue", "value": f"₹{int(total_val):,}"}
             ],
             "total_value": total_val,
-            "orders": [
-                {"id": o.id, "total": o.total, "status": o.status.value, "items_count": len(o.items), "date": o.date}
-                for o in orders[:10]
-            ]
+            "orders": recent_orders,
         }
     else:
         bookings = db.query(Booking).all()
@@ -540,11 +566,16 @@ def apply_for_partner(
             detail="Invalid partner role requested. Choose professional, salon_owner, or seller."
         )
 
-    # Prevent existing partners from re-applying for their current role
+    # Prevent existing partners from overwriting their active workspace role
     if user.role == target_role:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"User already holds the role of {display_role}."
+        )
+    if user.role != UserRole.CUSTOMER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Your account already holds an active {user.role.value} role. Please contact support or use a separate account to apply as {display_role}."
         )
 
     # Prevent duplicate pending applications
@@ -873,6 +904,7 @@ def assign_professional_service(
     if service not in pro.services:
         pro.services.append(service)
         db.commit()
+        cache_service.invalidate_catalog()
 
     return {"message": "Service successfully assigned", "service_id": service.id}
 
@@ -890,7 +922,7 @@ def create_professional_custom_service(
         raise HTTPException(status_code=404, detail="Professional profile not found.")
 
     svc_id = f"ps-{pro.id}-{secrets.token_hex(4)}"
-    cities_str = (payload.cities or pro.city or "Mumbai").strip() or "Mumbai"
+    cities_str = "Bengaluru"
     svc = Service(
         id=svc_id,
         name=payload.name.strip(),
@@ -898,7 +930,7 @@ def create_professional_custom_service(
         price=float(payload.price),
         duration=payload.duration.strip(),
         audience=payload.audience,
-        img=(payload.img or "").strip() or pro.img or "./assets/home-editorial.webp",
+        img=(payload.img or "").strip() or pro.img or "https://glamgo-um5p.vercel.app/assets/home-editorial.webp",
         desc=(payload.desc or "").strip() or f"{payload.name.strip()} ({payload.duration.strip()}) by {pro.name}.",
         service_cities=cities_str,
         professional_id=pro.id,
@@ -947,7 +979,7 @@ def update_professional_custom_service(
     if payload.img is not None and payload.img.strip():
         svc.img = payload.img.strip()
     if payload.cities is not None and payload.cities.strip():
-        svc.service_cities = payload.cities.strip()
+        svc.service_cities = "Bengaluru"
 
     db.commit()
     db.refresh(svc)
@@ -974,8 +1006,8 @@ def unlink_professional_service(
         pro.services.remove(service)
     if service.professional_id == pro.id:
         service.is_active = False
-        cache_service.invalidate_catalog()
     db.commit()
+    cache_service.invalidate_catalog()
 
     return {"message": "Service successfully removed"}
 
@@ -1038,6 +1070,11 @@ def update_professional_booking_status(
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid booking status '{payload.status}'.")
 
+    if booking.status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot modify a {booking.status.value} appointment."
+        )
     if new_status == BookingStatus.CANCELLED and booking.payment_status == "pending" and db.query(PaymentTransaction).filter(PaymentTransaction.booking_id == booking.id).first():
         raise HTTPException(status_code=409, detail="A payment attempt is awaiting reconciliation; this appointment cannot be cancelled yet.")
     if new_status in (BookingStatus.CONFIRMED, BookingStatus.COMPLETED) and booking.payment_status != "completed":
@@ -1052,6 +1089,7 @@ def update_professional_booking_status(
         ).first()
         if txn:
             txn.status = "refund_pending"
+            booking.payment_status = "refund_pending"
 
         db.add(Notification(
             user_id=booking.customer_id,
@@ -1168,7 +1206,7 @@ def create_salon_service(
         price=float(payload.price),
         duration=payload.duration.strip(),
         audience=payload.audience,
-        img=(payload.img or "").strip() or salon.img or "./assets/salon-editorial.webp",
+        img=(payload.img or "").strip() or salon.img or "https://glamgo-um5p.vercel.app/assets/salon-editorial.webp",
         desc=(payload.desc or "").strip() or f"{payload.name.strip()} ({payload.duration.strip()}) at {salon.name}.",
         service_cities=(salon.city or "Mumbai").strip(),
         salon_id=salon.id,
@@ -1354,6 +1392,11 @@ def update_salon_booking_status(
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid booking status '{payload.status}'.")
 
+    if booking.status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot modify a {booking.status.value} appointment."
+        )
     if new_status == BookingStatus.CANCELLED and booking.payment_status == "pending" and db.query(PaymentTransaction).filter(PaymentTransaction.booking_id == booking.id).first():
         raise HTTPException(status_code=409, detail="A payment attempt is awaiting reconciliation; this appointment cannot be cancelled yet.")
     if new_status in (BookingStatus.CONFIRMED, BookingStatus.COMPLETED) and booking.payment_status != "completed":
@@ -1368,6 +1411,7 @@ def update_salon_booking_status(
         ).first()
         if txn:
             txn.status = "refund_pending"
+            booking.payment_status = "refund_pending"
 
         db.add(Notification(
             user_id=booking.customer_id,
@@ -1420,7 +1464,13 @@ def create_seller_product(
     db: Session = Depends(get_db)
 ):
     pid = f"b{int(time.time()*1000)}"
-    variants_clean = [v.strip() for v in (payload.variants or []) if v and v.strip()]
+    variants_clean: List[str] = []
+    seen_vars = set()
+    for raw_v in (payload.variants or []):
+        vv = (raw_v or "").strip()
+        if vv and vv.lower() not in seen_vars:
+            seen_vars.add(vv.lower())
+            variants_clean.append(vv)
     total_init_stock = max(
         0,
         int(payload.stock if payload.stock is not None else (50 * len(variants_clean) if variants_clean else 100))
@@ -1554,21 +1604,53 @@ def update_seller_stock(
             .all()
         )
 
-    for idx, l in enumerate(listings):
-        before = int(l.stock or 0)
-        after = target_stock if idx == 0 else 0
-        if before != after:
-            l.stock = after
-            db.add(InventoryAuditLog(
-                listing_id=l.id,
-                seller_id=l.seller_id,
-                action=StockAction.MANUAL_ADJUSTMENT,
-                quantity_delta=after - before,
-                balance_before=before,
-                balance_after=after,
-                reference_type="MANUAL",
-                reference_id=product.id,
-            ))
+    target_variant_name = (payload.variant_name or "").strip()
+    if target_variant_name:
+        target_listings = [
+            l for l in listings
+            if (l.variant_name or "").strip().lower() == target_variant_name.lower()
+        ]
+        if not target_listings:
+            raise HTTPException(status_code=404, detail=f"Variant listing '{target_variant_name}' not found.")
+        for l in target_listings:
+            before = int(l.stock or 0)
+            if before != target_stock:
+                l.stock = target_stock
+                db.add(InventoryAuditLog(
+                    listing_id=l.id,
+                    seller_id=l.seller_id,
+                    action=StockAction.MANUAL_ADJUSTMENT,
+                    quantity_delta=target_stock - before,
+                    balance_before=before,
+                    balance_after=target_stock,
+                    reference_type="MANUAL",
+                    reference_id=product.id,
+                ))
+        for pv in (product.variants or []):
+            if (pv.name or "").strip().lower() == target_variant_name.lower():
+                pv.stock = target_stock
+    else:
+        n_lst = len(listings)
+        base_s, rem_s = divmod(target_stock, n_lst) if n_lst > 0 else (0, 0)
+        for idx, l in enumerate(listings):
+            before = int(l.stock or 0)
+            after = base_s + (1 if idx < rem_s else 0)
+            if before != after:
+                l.stock = after
+                db.add(InventoryAuditLog(
+                    listing_id=l.id,
+                    seller_id=l.seller_id,
+                    action=StockAction.MANUAL_ADJUSTMENT,
+                    quantity_delta=after - before,
+                    balance_before=before,
+                    balance_after=after,
+                    reference_type="MANUAL",
+                    reference_id=product.id,
+                ))
+            if l.variant_name:
+                for pv in (product.variants or []):
+                    if (pv.name or "").strip().lower() == (l.variant_name or "").strip().lower():
+                        pv.stock = after
 
     db.flush()
     CommerceService.sync_product_stock(db, product.id)
@@ -1609,15 +1691,25 @@ def add_seller_variant(
     if any((v.name or "").strip().lower() == v_name.lower() for v in (product.variants or [])):
         raise HTTPException(status_code=400, detail=f"Variant '{v_name}' already exists.")
 
+    req_stock = max(0, int(payload.stock if payload.stock is not None else 50))
     variant = ProductVariant(
         product_id=product.id,
         name=v_name,
-        stock=max(0, int(payload.stock if payload.stock is not None else 50))
+        stock=req_stock
     )
     db.add(variant)
     db.flush()
     db.refresh(product)
     CommerceService.ensure_product_listings(db, product)
+    owner_sid = product.seller_id or user.id
+    var_listing = db.query(SellerListing).filter(
+        SellerListing.product_id == product.id,
+        SellerListing.seller_id == owner_sid,
+        SellerListing.variant_name == v_name,
+    ).with_for_update().first()
+    if var_listing and int(var_listing.stock or 0) != req_stock:
+        var_listing.stock = req_stock
+    variant.stock = req_stock
     CommerceService.sync_product_stock(db, product.id)
     db.commit()
     db.refresh(variant)
@@ -1699,12 +1791,29 @@ def update_seller_order_status(
     if (
         new_status in (OrderStatus.PACKED, OrderStatus.IN_TRANSIT, OrderStatus.DELIVERED)
         and not is_cod
-        and order.payment_status != "completed"
+        and order.payment_status not in ("completed", "partially_refunded")
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot fulfill an online order before payment is confirmed."
         )
+
+    if new_status == OrderStatus.CANCELLED:
+        CommerceService.cancel_order(
+            db,
+            order_id=order.id,
+            actor_user=user,
+            reason="Cancelled by seller" if user.role == UserRole.SELLER else "Cancelled by admin",
+            commit=True,
+        )
+        db.refresh(order)
+        return {
+            "id": order.id,
+            "status": order.status.value,
+            "payment_status": order.payment_status,
+            "date": order.date,
+            "total": order.total,
+        }
 
     now_utc = datetime.now(timezone.utc)
     sub_query = db.query(SubOrder).filter(SubOrder.parent_order_id == order.id)
@@ -2177,10 +2286,32 @@ def get_partner_financials(
     platform_commission = round(gross_sales * 0.15, 2)
     net_earnings = round(max(0.0, gross_sales - platform_commission - refund_deductions), 2)
 
-    # Real payment transaction settlement tracking
-    txns = db.query(PaymentTransaction).filter(PaymentTransaction.status == "captured").all()
-    settled_funds = round(sum(t.amount for t in txns if t.user_id == user.id) * 0.85, 2)
-    pending_payout = round(max(0.0, net_earnings - settled_funds), 2)
+    # True partner settlement calculation (never filter customer PaymentTransaction.user_id)
+    if user.role == UserRole.SELLER:
+        mv_fin = CommerceService.get_seller_financials(db, user.id)
+        settled_funds = round(float(mv_fin.get("total_disbursed", 0.0) or 0.0), 2)
+        pending_payout = round(float(mv_fin.get("matured_balance_available", 0.0) or 0.0) + float(mv_fin.get("funds_in_escrow", 0.0) or 0.0), 2)
+    else:
+        settled_funds = 0.0
+        if user.role == UserRole.PROFESSIONAL:
+            pro_p = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == user.id).first()
+            if pro_p:
+                paid_bks = db.query(Booking).filter(
+                    Booking.professional_id == pro_p.id,
+                    Booking.status == BookingStatus.COMPLETED,
+                    Booking.payment_status == "completed",
+                ).all()
+                settled_funds = round(sum(float(b.price or 0.0) for b in paid_bks) * 0.85, 2)
+        elif user.role == UserRole.SALON_OWNER:
+            sal_p = db.query(Salon).filter(Salon.owner_id == user.id).first()
+            if sal_p:
+                paid_bks = db.query(Booking).filter(
+                    Booking.salon_id == sal_p.id,
+                    Booking.status == BookingStatus.COMPLETED,
+                    Booking.payment_status == "completed",
+                ).all()
+                settled_funds = round(sum(float(b.price or 0.0) for b in paid_bks) * 0.85, 2)
+        pending_payout = round(max(0.0, net_earnings - settled_funds), 2)
 
     return PartnerFinancialsResponse(
         gross_sales=gross_sales,

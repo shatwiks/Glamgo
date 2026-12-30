@@ -21,6 +21,7 @@ class OrderCreate(BaseModel):
     coupon: Optional[str] = None
     idempotency_key: Optional[str] = None
     reservation_token: Optional[str] = None
+    apply_wallet_credit: Optional[bool] = False
 
 
 class OrderItemResponse(BaseModel):
@@ -42,6 +43,7 @@ class OrderResponse(BaseModel):
     subtotal: float
     discount: float
     shipping_fee: float = 0.0
+    wallet_credit_applied: float = 0.0
     total: float
     status: str
     payment_method: str

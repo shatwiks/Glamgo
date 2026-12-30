@@ -112,6 +112,7 @@ def format_order(order: Order, db: Optional[Session] = None) -> dict:
         "subtotal": order.subtotal,
         "discount": order.discount,
         "shipping_fee": float(order.shipping_fee or 0.0),
+        "wallet_credit_applied": float(getattr(order, "wallet_credit_applied", 0.0) or 0.0),
         "total": order.total,
         "status": order.status.value,
         "payment_method": order.payment_method,
@@ -212,7 +213,12 @@ def create_order(
                 address_label = addr.label
                 address_text = addr.text
         if not address_text:
-            first_addr = db.query(Address).filter(Address.user_id == user.id).first()
+            first_addr = (
+                db.query(Address)
+                .filter(Address.user_id == user.id)
+                .order_by(Address.is_default.desc(), Address.id.desc())
+                .first()
+            )
             if first_addr:
                 address_label = first_addr.label
                 address_text = first_addr.text
@@ -290,6 +296,7 @@ def create_order(
         coupon_code=order_in.coupon,
         payment_method=order_in.payment_method,
         idempotency_key=idem_key,
+        apply_wallet_credit=bool(order_in.apply_wallet_credit),
     )
     try:
         checkout_result = CommerceService.checkout_multi_vendor(
@@ -339,3 +346,21 @@ def get_order(
     if order.customer_id != user.id and user.role.value != "admin":
         raise HTTPException(status_code=403, detail="Not authorized to view this order.")
     return format_order(order, db)
+
+
+@router.post("/{order_id}/cancel", response_model=OrderResponse)
+def cancel_my_order(
+    order_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    CommerceService.cancel_order(
+        db,
+        order_id=order_id,
+        actor_user=user,
+        reason="Cancelled by customer",
+    )
+    cancelled = _order_query(db).filter(Order.id == order_id).first()
+    if not cancelled:
+        raise HTTPException(status_code=404, detail="Order not found.")
+    return format_order(cancelled, db)

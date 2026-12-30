@@ -104,9 +104,10 @@ class WhatsAppLoginChallenge(Base):
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(String(64), unique=True, index=True, nullable=False)
     code = Column(String(16), unique=True, index=True, nullable=False)
-    status = Column(String(20), nullable=False, default="pending")  # pending | verified | consumed
+    status = Column(String(20), nullable=False, default="pending")  # pending | verified | consumed | rejected
     verified_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     verified_phone = Column(String(50), nullable=True)
+    failure_reason = Column(String(255), nullable=True)
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     verified_at = Column(DateTime, nullable=True)

@@ -39,6 +39,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
             ("city", "VARCHAR(100) NOT NULL DEFAULT 'Mumbai'"),
             ("lat", float_type),
             ("lng", float_type),
+            ("is_active", "BOOLEAN NOT NULL DEFAULT TRUE"),
         ],
         "professional_profiles": [
             ("audience", "VARCHAR(20) NOT NULL DEFAULT 'unisex'"),
@@ -55,6 +56,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
         ],
         "bookings": [
             ("arrival_otp", "VARCHAR(16)"),
+            ("arrival_verified_at", dt_type),
             ("addons_json", "TEXT"),
         ],
         "orders": [
@@ -74,6 +76,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
 
     migrations["products"] = [("audience", "VARCHAR(20) NOT NULL DEFAULT 'unisex'")]
     migrations["partner_drafts"] = [("application_data_json", "TEXT")]
+    migrations["whatsapp_login_challenges"] = [("failure_reason", "VARCHAR(255)")]
 
     blob_type = "BYTEA" if dialect_name == "postgresql" else "BLOB"
     id_pk_type = "SERIAL PRIMARY KEY" if dialect_name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -104,6 +107,7 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 status VARCHAR(20) NOT NULL DEFAULT 'pending',
                 verified_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
                 verified_phone VARCHAR(50),
+                failure_reason VARCHAR(255),
                 expires_at {dt_type} NOT NULL,
                 created_at {dt_type} NOT NULL,
                 verified_at {dt_type}
@@ -137,22 +141,6 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 screen VARCHAR(100),
                 metadata_json TEXT,
                 created_at {dt_type} NOT NULL
-            )
-            """
-        )
-    if "whatsapp_login_challenges" not in existing_tables:
-        create_table_stmts.append(
-            f"""
-            CREATE TABLE IF NOT EXISTS whatsapp_login_challenges (
-                id {id_pk_type},
-                session_id VARCHAR(64) NOT NULL UNIQUE,
-                code VARCHAR(16) NOT NULL UNIQUE,
-                status VARCHAR(20) NOT NULL DEFAULT 'pending',
-                verified_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-                verified_phone VARCHAR(50),
-                expires_at {dt_type} NOT NULL,
-                created_at {dt_type} NOT NULL,
-                verified_at {dt_type}
             )
             """
         )

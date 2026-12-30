@@ -75,19 +75,40 @@ def create_booking(
     if not service:
         raise HTTPException(status_code=404, detail="Service not found.")
 
+    if b_in.type not in ("home", "salon"):
+        raise HTTPException(status_code=400, detail="Booking type must be 'home' or 'salon'.")
+
     salon = None
-    if b_in.type == "salon" and b_in.salon_id:
-        salon = db.query(Salon).filter(Salon.id == b_in.salon_id).first()
+    if b_in.type == "salon":
+        if not b_in.salon_id:
+            raise HTTPException(status_code=400, detail="salon_id is required for salon appointments.")
+        salon = db.query(Salon).filter(Salon.id == b_in.salon_id, Salon.is_active == True).first()  # noqa: E712
         if not salon:
             raise HTTPException(status_code=404, detail="Salon not found.")
         if service.salon_id and service.salon_id != salon.id:
             raise HTTPException(status_code=400, detail="Selected service does not belong to this salon.")
+    elif service.salon_id is not None:
+        raise HTTPException(status_code=400, detail="Salon menu services cannot be booked at home.")
 
     # Concurrency / double-booking conflict check with row-locking
     pro_name = b_in.professional or "Any available expert"
     pro_profile = None
 
-    if pro_name != "Any available expert":
+    if b_in.type == "salon":
+        if pro_name != "Any available expert":
+            conflict = db.query(Booking).filter(
+                Booking.salon_id == salon.id,
+                Booking.professional == pro_name,
+                Booking.date == b_in.date,
+                Booking.time == b_in.time,
+                Booking.status != BookingStatus.CANCELLED
+            ).with_for_update().first()
+            if conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"{pro_name} is already booked at {b_in.time} on {b_in.date}. Please choose another time slot."
+                )
+    elif pro_name != "Any available expert":
         conflict = db.query(Booking).filter(
             Booking.professional == pro_name,
             Booking.date == b_in.date,
@@ -99,10 +120,19 @@ def create_booking(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"{pro_name} is already booked at {b_in.time} on {b_in.date}. Please choose another time slot."
             )
-        pro_profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.name == pro_name).first()
+        pro_profile = db.query(ProfessionalProfile).filter(
+            ProfessionalProfile.name == pro_name,
+            ProfessionalProfile.is_verified == True,  # noqa: E712
+        ).first()
     else:
-        # Dynamic dispatch to available professional
-        all_pros = db.query(ProfessionalProfile).all()
+        # Dynamic dispatch strictly to verified at-home specialists (preferring Bengaluru)
+        from backend.app.services.catalog_hygiene import is_known_test_catalog_entry
+        verified_pros = [
+            p for p in db.query(ProfessionalProfile).filter(ProfessionalProfile.is_verified == True).all()  # noqa: E712
+            if not is_known_test_catalog_entry(kind="professional", item_id=p.id, name=p.name)
+        ]
+        blr_pros = [p for p in verified_pros if (p.city or "").strip().lower() == "bengaluru"]
+        all_pros = blr_pros or verified_pros
         busy_pros = db.query(Booking.professional).filter(
             Booking.date == b_in.date,
             Booking.time == b_in.time,
@@ -113,7 +143,7 @@ def create_booking(
         if free_pro:
             pro_name = free_pro.name
             pro_profile = free_pro
-        elif len(busy_names) >= max(1, len(all_pros)):
+        elif all_pros and len(busy_names) >= len(all_pros):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"All beauty specialists are booked at {b_in.time} on {b_in.date}. Please select another time slot."
@@ -210,7 +240,10 @@ def get_booking(
         raise HTTPException(status_code=404, detail="Booking not found.")
     if booking.customer_id != user.id and user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to view this booking.")
-    return booking
+    data = BookingResponse.model_validate(booking).model_dump()
+    if user.id != booking.customer_id:
+        data["arrival_otp"] = None
+    return data
 
 
 @router.patch("/{booking_id}/status", response_model=BookingResponse)
@@ -256,6 +289,11 @@ def update_booking_status(
     elif user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to modify this booking.")
 
+    if booking.status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot modify a {booking.status.value} appointment."
+        )
     if new_status == BookingStatus.CANCELLED and booking.payment_status == "pending" and db.query(PaymentTransaction).filter(PaymentTransaction.booking_id == booking.id).first():
         raise HTTPException(status_code=409, detail="A payment attempt is awaiting reconciliation; this appointment cannot be cancelled yet.")
     if new_status in (BookingStatus.CONFIRMED, BookingStatus.COMPLETED) and booking.payment_status != "completed":
@@ -270,6 +308,7 @@ def update_booking_status(
             ).first()
             if txn:
                 txn.status = "refund_pending"
+                booking.payment_status = "refund_pending"
 
             notif = Notification(
                 user_id=booking.customer_id,
@@ -404,6 +443,11 @@ def verify_arrival_otp(
             detail="Invalid arrival PIN. Please ask the customer for their 4-digit Arrival PIN."
         )
 
+    if getattr(booking, "arrival_verified_at", None) is not None:
+        return {"verified": True, "booking_id": booking.id, "stage": "arrived"}
+
+    from datetime import timezone as _tz
+    booking.arrival_verified_at = datetime.now(_tz.utc).replace(tzinfo=None)
     db.add(Notification(
         user_id=booking.customer_id,
         type="booking",

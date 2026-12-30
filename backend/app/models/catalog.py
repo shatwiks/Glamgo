@@ -94,6 +94,7 @@ class Salon(Base):
     services_list = Column(Text, nullable=False)  # JSON or comma-separated list e.g. "Hair,Skin,Nails"
     hours = Column(String(100), nullable=False)
     about = Column(Text, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     owner = relationship("User", back_populates="salons")

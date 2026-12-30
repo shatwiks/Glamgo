@@ -142,7 +142,7 @@ def get_products(
 
 @router.get("/categories", response_model=List[str])
 def get_product_categories(db: Session = Depends(get_db)):
-    categories = db.query(Product.category).distinct().all()
+    categories = db.query(Product.category).filter(Product.is_active == True).distinct().all()  # noqa: E712
     return ["All"] + [c[0] for c in categories if c[0]]
 
 
@@ -151,7 +151,7 @@ def get_product(product_id: str, db: Session = Depends(get_db)):
     product = (
         db.query(Product)
         .options(selectinload(Product.variants), selectinload(Product.seller_listings))
-        .filter(Product.id == product_id)
+        .filter(Product.id == product_id, Product.is_active == True)  # noqa: E712
         .first()
     )
     if not product:

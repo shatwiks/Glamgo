@@ -7,7 +7,10 @@ from backend.app.core.database import Base, get_db
 from backend.app.main import app
 from backend.app.core.security import create_access_token
 from backend.app.models.catalog import Product, ProductVariant, ProfessionalProfile, Salon, Service
-from backend.app.models.commerce import SellerListing
+from backend.app.models.booking import Booking, BookingStatus
+from backend.app.models.commerce import EscrowStatus, ReturnRequest, ReturnStatus, SellerEscrowRecord, SellerListing, SubOrder, SubOrderStatus
+from backend.app.models.order import Order, OrderItem, OrderStatus
+from backend.app.schemas.commerce import ReturnDecisionRequest
 from backend.app.models.review import Review
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.commerce import ReservationItem
@@ -401,6 +404,273 @@ def test_seller_structured_application_validation_and_persistence():
         assert draft["price"] == 1450.0
         assert draft["application_data"]["tax_authenticity"]["pan_number"] == "ABCDE1234F"
         assert len(draft["application_data"]["tax_authenticity"]["brand_auth_docs"]) == 1
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_public_product_and_service_image_uploads():
+    client, db = _make_client()
+    try:
+        seller_headers = {"Authorization": f"Bearer {create_access_token(10, 'seller')}"}
+        p_up = _upload_dummy_file(client, seller_headers, "product_image", "serum.jpg")
+        s_up = _upload_dummy_file(client, seller_headers, "service_image", "facial.jpg")
+        assert p_up["is_public"] is True
+        assert s_up["is_public"] is True
+        # Unauthenticated guest GET must return 200 OK (never 401)
+        assert client.get(p_up["url"]).status_code == 200
+        assert client.get(s_up["url"]).status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_multivariant_seller_stock_update_distributes_and_targets_variant():
+    client, db = _make_client()
+    try:
+        reconcile_live_catalog_integrity(db)
+        seller_headers = {"Authorization": f"Bearer {create_access_token(10, 'seller')}"}
+        # Targeted variant update keeps the other variant untouched
+        r_var = client.patch(
+            "/api/v1/partners/seller/products/b2/stock",
+            json={"stock": 25, "variant_name": "50 ml"},
+            headers=seller_headers,
+        )
+        assert r_var.status_code == 200, r_var.text
+        listings_after_var = {
+            l.variant_name: l.stock
+            for l in db.query(SellerListing).filter(SellerListing.product_id == "b2").all()
+        }
+        assert listings_after_var["50 ml"] == 25
+        assert listings_after_var["100 ml"] > 0
+
+        # Unscoped update distributes evenly instead of zeroing idx > 0
+        r_all = client.patch(
+            "/api/v1/partners/seller/products/b2/stock",
+            json={"stock": 40},
+            headers=seller_headers,
+        )
+        assert r_all.status_code == 200, r_all.text
+        assert r_all.json()["stock"] == 40
+        db.expire_all()
+        stocks = sorted(
+            l.stock for l in db.query(SellerListing).filter(SellerListing.product_id == "b2").all()
+        )
+        assert all(st > 0 for st in stocks)
+        assert sum(stocks) == 40
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_order_cancel_restocks_claws_back_escrow_and_restores_wallet():
+    client, db = _make_client()
+    try:
+        reconcile_live_catalog_integrity(db)
+        lst = db.query(SellerListing).filter(SellerListing.product_id == "b2", SellerListing.variant_name == "50 ml").first()
+        before_stock = lst.stock
+        lst.stock = before_stock - 2
+
+        buyer = db.query(User).filter(User.id == 11).first()
+        buyer.wallet_credits = 100.0
+        order = Order(
+            id="ORD-CAN1",
+            customer_id=11,
+            date="2026-12-30",
+            subtotal=2980.0,
+            discount=0.0,
+            shipping_fee=0.0,
+            wallet_credit_applied=200.0,
+            total=2780.0,
+            status=OrderStatus.PLACED,
+            payment_method="COD",
+            payment_status="pending",
+            address_label="Home",
+            address_text="Indiranagar, Bengaluru",
+        )
+        sub = SubOrder(
+            id="SUB-CAN1",
+            parent_order_id="ORD-CAN1",
+            seller_id=10,
+            subtotal=2980.0,
+            total=2980.0,
+            commission_amount=447.0,
+            seller_payout=2533.0,
+            status=SubOrderStatus.PLACED,
+        )
+        escrow = SellerEscrowRecord(
+            suborder_id="SUB-CAN1",
+            seller_id=10,
+            gross_amount=2980.0,
+            platform_fee=447.0,
+            net_settlement=2533.0,
+            status=EscrowStatus.HELD_IN_ESCROW,
+        )
+        oi = OrderItem(
+            order_id="ORD-CAN1",
+            suborder_id="SUB-CAN1",
+            product_id="b2",
+            seller_listing_id=lst.id,
+            seller_id=10,
+            name="Barrier Repair Moisturiser",
+            variant_name="50 ml",
+            qty=2,
+            price=1490.0,
+        )
+        db.add_all([order, sub, escrow, oi])
+        db.commit()
+
+        buyer_headers = {"Authorization": f"Bearer {create_access_token(11, 'customer')}"}
+        res = client.post("/api/v1/orders/ORD-CAN1/cancel", headers=buyer_headers)
+        assert res.status_code == 200, res.text
+        assert res.json()["status"] == "cancelled"
+
+        db.expire_all()
+        assert db.query(SellerListing).filter(SellerListing.id == lst.id).first().stock == before_stock
+        assert db.query(SellerEscrowRecord).filter(SellerEscrowRecord.suborder_id == "SUB-CAN1").first().status == EscrowStatus.CLAWBACK_REFUND
+        assert db.query(User).filter(User.id == 11).first().wallet_credits == 300.0
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_wallet_only_return_approval_credits_wallet_without_400():
+    _client, db = _make_client()
+    try:
+        buyer = db.query(User).filter(User.id == 11).first()
+        buyer.wallet_credits = 0.0
+        order = Order(
+            id="ORD-WAL1",
+            customer_id=11,
+            date="2026-12-30",
+            subtotal=500.0,
+            discount=0.0,
+            shipping_fee=0.0,
+            wallet_credit_applied=500.0,
+            total=0.0,
+            status=OrderStatus.DELIVERED,
+            payment_method="Razorpay",
+            payment_status="completed",
+            address_label="Home",
+            address_text="Bengaluru",
+        )
+        sub = SubOrder(
+            id="SUB-WAL1",
+            parent_order_id="ORD-WAL1",
+            seller_id=10,
+            subtotal=500.0,
+            total=500.0,
+            commission_amount=75.0,
+            seller_payout=425.0,
+            status=SubOrderStatus.DELIVERED,
+        )
+        oi = OrderItem(
+            order_id="ORD-WAL1",
+            suborder_id="SUB-WAL1",
+            product_id="b2",
+            seller_id=10,
+            name="Barrier Repair Moisturiser",
+            qty=1,
+            price=500.0,
+        )
+        db.add_all([order, sub, oi])
+        db.flush()
+        ret = ReturnRequest(
+            id="RET-WAL1",
+            suborder_id="SUB-WAL1",
+            order_item_id=oi.id,
+            customer_id=11,
+            seller_id=10,
+            return_qty=1,
+            reason="Damaged",
+            status=ReturnStatus.REQUESTED,
+            refund_amount=500.0,
+            refund_paise=50000,
+            refund_status="NONE",
+        )
+        db.add(ret)
+        db.commit()
+
+        decided = CommerceService.decide_return(
+            db, seller_id=10, return_id="RET-WAL1", data=ReturnDecisionRequest(action="APPROVE", restock_inventory=False)
+        )
+        assert decided.status == ReturnStatus.REFUNDED
+        assert decided.refund_status == "WALLET_CREDITED"
+        assert db.query(User).filter(User.id == 11).first().wallet_credits == 500.0
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_booking_terminal_guard_salon_dispatch_and_otp_redaction():
+    client, db = _make_client()
+    try:
+        admin = User(id=99, email="admin@bk.test", full_name="Admin", hashed_password="x", role=UserRole.ADMIN, is_active=True)
+        pro = ProfessionalProfile(id=50, name="Verified Pro", city="Bengaluru", area="Indiranagar", specialty="Skin", experience="5 yrs", price=1499.0, img="https://example.com/p.jpg", is_verified=True)
+        salon = Salon(id="sal-bk1", name="Test Salon", city="Bengaluru", area="Indiranagar", distance="1 km", price=900.0, img="https://example.com/s.jpg", services_list="Hair", hours="10-8", about="Studio", is_active=True)
+        sal_svc = Service(id="sal-svc-1", name="Salon Cut", category="Hair", price=900.0, duration="45 min", img="https://example.com/sc.jpg", desc="Cut", salon_id="sal-bk1", is_active=True)
+        bk_done = Booking(
+            id="BK-DONE",
+            customer_id=11,
+            type="home",
+            title="Signature Facial",
+            service_id="s1",
+            date="2026-12-20",
+            time="11:00 AM",
+            location="Indiranagar",
+            price=1499.0,
+            status=BookingStatus.COMPLETED,
+            payment_status="completed",
+            arrival_otp="7788",
+        )
+        db.add_all([admin, pro, salon, sal_svc, bk_done])
+        db.commit()
+
+        buyer_headers = {"Authorization": f"Bearer {create_access_token(11, 'customer')}"}
+        admin_headers = {"Authorization": f"Bearer {create_access_token(99, 'admin')}"}
+
+        # Cannot cancel an already COMPLETED booking
+        r_can = client.patch("/api/v1/bookings/BK-DONE/status", json={"status": "cancelled"}, headers=buyer_headers)
+        assert r_can.status_code == 400
+
+        # Salon booking with "Any available expert" must NOT assign an at-home ProfessionalProfile
+        r_sal = client.post(
+            "/api/v1/bookings/",
+            json={"type": "salon", "service_id": "sal-svc-1", "salon_id": "sal-bk1", "date": "2026-12-31", "time": "12:00 PM", "location": "Indiranagar"},
+            headers=buyer_headers,
+        )
+        assert r_sal.status_code == 200, r_sal.text
+        db.expire_all()
+        sal_bk = db.query(Booking).filter(Booking.id == r_sal.json()["id"]).first()
+        assert sal_bk is not None
+        assert sal_bk.professional_id is None
+
+        # GET /bookings/{id} redacts arrival_otp for Admin
+        r_adm_get = client.get("/api/v1/bookings/BK-DONE", headers=admin_headers)
+        assert r_adm_get.status_code == 200
+        assert r_adm_get.json()["arrival_otp"] is None
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_professional_review_and_duplicate_upsert():
+    client, db = _make_client()
+    try:
+        pro = ProfessionalProfile(id=77, name="Meera Pro", city="Bengaluru", area="Indiranagar", specialty="Skin", experience="5 yrs", price=1200.0, img="https://example.com/m.jpg", is_verified=True, reviews=0)
+        db.add(pro)
+        db.commit()
+
+        buyer_headers = {"Authorization": f"Bearer {create_access_token(11, 'customer')}"}
+        r1 = client.post("/api/v1/reviews", json={"item_id": "77", "item_type": "professional", "rating": 4, "comment": "Very good"}, headers=buyer_headers)
+        assert r1.status_code == 200, r1.text
+        r2 = client.post("/api/v1/reviews", json={"item_id": "77", "item_type": "professional", "rating": 5, "comment": "Amazing!"}, headers=buyer_headers)
+        assert r2.status_code == 200, r2.text
+
+        pros = client.get("/api/v1/professionals/").json()
+        meera = next(p for p in pros if p["id"] == 77)
+        assert meera["reviews"] == 1
+        assert meera["rating"] == 5.0
     finally:
         app.dependency_overrides.clear()
         db.close()

@@ -450,6 +450,12 @@ export async function apiGetMyOrders() {
   return await apiRequest('/orders/my');
 }
 
+export async function apiCancelOrder(orderId) {
+  return await apiRequest(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+    method: 'POST',
+  });
+}
+
 // Partners
 export async function apiGetPartnerOverview(role) {
   return await apiRequest(`/partners/overview?role=${encodeURIComponent(role)}`);

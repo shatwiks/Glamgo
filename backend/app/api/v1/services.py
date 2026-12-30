@@ -81,7 +81,7 @@ def get_service_categories(db: Session = Depends(get_db)):
 
 @router.get("/{service_id}", response_model=ServiceResponse)
 def get_service(service_id: str, db: Session = Depends(get_db)):
-    service = db.query(Service).filter(Service.id == service_id).first()
+    service = db.query(Service).filter(Service.id == service_id, Service.is_active == True).first()  # noqa: E712
     if not service:
         raise HTTPException(status_code=404, detail="Service not found")
     item = ServiceResponse.model_validate(service).model_dump()

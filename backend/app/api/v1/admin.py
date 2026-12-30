@@ -92,12 +92,11 @@ def delete_catalog_item(
     elif kind == "salon":
         has_refs = db.query(Booking.id).filter(Booking.salon_id == row.id).first() is not None
         if has_refs:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Salon has existing bookings and cannot be hard-deleted.",
-            )
-        db.delete(row)
-        action_taken = "deleted"
+            row.is_active = False
+            action_taken = "deactivated"
+        else:
+            db.delete(row)
+            action_taken = "deleted"
 
     log_admin_action(
         db=db,
@@ -225,6 +224,8 @@ def toggle_user_status(
 
     try:
         user.is_active = not user.is_active
+        if not user.is_active:
+            _deactivate_partner_assets(db, user.id, revoke_roles=None)
         client_ip = request.client.host if request.client else None
         log_admin_action(
             db=db,
@@ -238,11 +239,34 @@ def toggle_user_status(
         )
         db.commit()
         db.refresh(user)
+        if not user.is_active:
+            cache_service.invalidate_catalog()
     except Exception:
         db.rollback()
         raise
 
     return user
+
+
+def _deactivate_partner_assets(db: Session, user_id: int, revoke_roles: Optional[set] = None) -> None:
+    """Deactivate live catalog assets when a partner is suspended or loses a partner role."""
+    if revoke_roles is None or "professional" in revoke_roles:
+        pros = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == user_id).all()
+        for pro in pros:
+            pro.is_verified = False
+            for svc in db.query(Service).filter(Service.professional_id == pro.id).all():
+                svc.is_active = False
+    if revoke_roles is None or "salon_owner" in revoke_roles:
+        salons = db.query(Salon).filter(Salon.owner_id == user_id).all()
+        for sal in salons:
+            sal.is_active = False
+            for svc in db.query(Service).filter(Service.salon_id == sal.id).all():
+                svc.is_active = False
+    if revoke_roles is None or "seller" in revoke_roles:
+        for prod in db.query(Product).filter(Product.seller_id == user_id).all():
+            prod.is_active = False
+        for lst in db.query(SellerListing).filter(SellerListing.seller_id == user_id).all():
+            lst.is_active = False
 
 
 @router.patch("/users/{user_id}/role", response_model=UserResponse)
@@ -278,6 +302,8 @@ def update_user_role(
     try:
         old_role = user.role.value
         user.role = payload.role
+        if old_role != user.role.value and old_role in ("professional", "salon_owner", "seller"):
+            _deactivate_partner_assets(db, user.id, revoke_roles={old_role})
         client_ip = request.client.host if request.client else None
         log_admin_action(
             db=db,
@@ -291,6 +317,8 @@ def update_user_role(
         )
         db.commit()
         db.refresh(user)
+        if old_role != user.role.value:
+            cache_service.invalidate_catalog()
     except Exception:
         db.rollback()
         raise
@@ -364,6 +392,14 @@ def _parse_partner_city_coords(description: Optional[str]) -> tuple[str, str, fl
         return ("Bengaluru", "Indiranagar, Bengaluru", 12.9784, 77.6408)
     if "delhi" in low or "ncr" in low:
         return ("Delhi", "Hauz Khas, South Delhi", 28.5494, 77.2001)
+    if "pune" in low:
+        return ("Pune", "Koregaon Park, Pune", 18.5362, 73.8940)
+    if "hyderabad" in low:
+        return ("Hyderabad", "Jubilee Hills, Hyderabad", 17.4326, 78.4071)
+    if "chennai" in low:
+        return ("Chennai", "Nungambakkam, Chennai", 13.0569, 80.2425)
+    if "kolkata" in low:
+        return ("Kolkata", "Park Street, Kolkata", 22.5535, 88.3526)
     city_name = raw_city or "Mumbai"
     area_name = "Bandra West, Mumbai" if city_name.lower() == "mumbai" else f"{city_name} Central, {city_name}"
     return (city_name, area_name, 19.0596, 72.8295)
@@ -501,7 +537,7 @@ def approve_partner_draft(
                                 distance="1.0 km away",
                                 price=float(draft.price or 800.0),
                                 rating=4.9,
-                                reviews=1,
+                                reviews=0,
                                 img=s_img,
                                 tag="New Partner",
                                 services_list=",".join(cat_list) if cat_list else "Hair,Skin,Nails",
@@ -561,7 +597,7 @@ def approve_partner_draft(
                                 distance="1.0 km away",
                                 price=float(draft.price or 800.0),
                                 rating=4.9,
-                                reviews=1,
+                                reviews=0,
                                 img="https://images.unsplash.com/photo-1560066984-138dadb4c035?w=500&auto=format&fit=crop&q=80",
                                 tag="New Partner",
                                 services_list=",".join(parsed_cats) if parsed_cats else "Hair,Skin,Nails",
@@ -598,6 +634,14 @@ def approve_partner_draft(
         db.commit()
         db.refresh(draft)
         cache_service.invalidate_catalog()
+        if draft.user_id:
+            PushService.notify_user_async(
+                db,
+                draft.user_id,
+                "Application Approved!",
+                f"Your {draft.role} application '{draft.name}' is approved. Open Partner Studio to get started.",
+                {"type": "partner", "id": str(draft.id)},
+            )
     except Exception:
         db.rollback()
         raise
@@ -675,6 +719,14 @@ def reject_partner_draft(
         db.commit()
         db.refresh(draft)
         cache_service.invalidate_catalog()
+        if draft.user_id:
+            PushService.notify_user_async(
+                db,
+                draft.user_id,
+                "Application Update",
+                f"Your {draft.role} application needs updates: {draft.rejection_reason}",
+                {"type": "partner", "id": str(draft.id)},
+            )
     except Exception:
         db.rollback()
         raise
@@ -1076,52 +1128,30 @@ def admin_cancel_order(
     db: Session = Depends(get_db),
     admin_user: User = Depends(require_admin),
 ):
-    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
-    if not order:
-        raise HTTPException(status_code=404, detail="Order not found.")
-    if order.status not in (OrderStatus.PLACED, OrderStatus.PACKED):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot cancel an order in '{order.status.value}' status.",
-        )
-    if (
-        order.payment_status == "pending"
-        and db.query(PaymentTransaction).filter(PaymentTransaction.order_id == order.id).first()
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A payment attempt is awaiting reconciliation; this order cannot be cancelled yet.",
-        )
+    from backend.app.services.commerce_service import CommerceService
 
     reason = (payload.reason.strip() if payload and payload.reason else "") or "Cancelled by GlamGo Admin"
-    order.status = OrderStatus.CANCELLED
-    for sub in (order.suborders or []):
-        if sub.status in (SubOrderStatus.PLACED, SubOrderStatus.PACKED):
-            sub.status = SubOrderStatus.CANCELLED
+    client_ip = request.client.host if request.client else None
 
-    db.add(Notification(
-        user_id=order.customer_id,
-        type="order",
-        text=f"Your order #{order.id} has been cancelled. Reason: {reason}",
-    ))
-    log_admin_action(
-        db=db,
-        admin_id=admin_user.id,
-        action="ADMIN_CANCEL_ORDER",
-        target_type="ORDER",
-        target_id=str(order.id),
-        details={"reason": reason, "previous_payment_status": order.payment_status},
-        ip_address=request.client.host if request.client else None,
-        commit=False,
-    )
-    db.commit()
-    db.refresh(order)
-    PushService.notify_user_async(
+    def _audit(ord_obj, prev_payment_status):
+        log_admin_action(
+            db=db,
+            admin_id=admin_user.id,
+            action="ADMIN_CANCEL_ORDER",
+            target_type="ORDER",
+            target_id=str(ord_obj.id),
+            details={"reason": reason, "previous_payment_status": prev_payment_status},
+            ip_address=client_ip,
+            commit=False,
+        )
+
+    order = CommerceService.cancel_order(
         db,
-        order.customer_id,
-        "Order Cancelled",
-        f"Order #{order.id} was cancelled.",
-        {"type": "order", "id": order.id},
+        order_id=order_id,
+        actor_user=admin_user,
+        reason=reason,
+        audit_callback=_audit,
+        commit=True,
     )
     return {"id": order.id, "status": order.status.value, "payment_status": order.payment_status}
 

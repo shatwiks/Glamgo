@@ -3,57 +3,82 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
-from backend.app.api.deps import get_current_user, get_optional_current_user
-from backend.app.models.catalog import Product, Salon, Service
+from backend.app.core.rate_limit import RateLimiter
+from backend.app.api.deps import get_current_user
+from backend.app.models.catalog import Product, ProfessionalProfile, Salon, Service
 from backend.app.models.user import User
 from backend.app.models.review import Review
 from backend.app.schemas.review import ReviewCreate, ReviewResponse
 from backend.app.services.cache_service import cache_service
 
 router = APIRouter()
+review_post_limiter = RateLimiter(requests=10, window_seconds=300, prefix="reviews_post")
 
 
-@router.post("", response_model=ReviewResponse)
+@router.post("", response_model=ReviewResponse, dependencies=[Depends(review_post_limiter)])
 def create_review(
     r_in: ReviewCreate,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    valid_types = {"service", "salon", "product"}
-    if r_in.item_type.lower() not in valid_types:
+    valid_types = {"service", "salon", "product", "professional"}
+    norm_type = (r_in.item_type or "").strip().lower()
+    if norm_type not in valid_types:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid item_type '{r_in.item_type}'. Must be one of: {list(valid_types)}"
+            detail=f"Invalid item_type '{r_in.item_type}'. Must be one of: {sorted(valid_types)}"
         )
 
-    review = Review(
-        user_id=user.id,
-        item_id=r_in.item_id,
-        item_type=r_in.item_type.lower(),
-        rating=r_in.rating,
-        comment=r_in.comment
+    item_id_str = str(r_in.item_id).strip()
+    target = None
+    if norm_type == "professional":
+        if not item_id_str.isdigit():
+            raise HTTPException(status_code=404, detail="Professional not found.")
+        target = db.query(ProfessionalProfile).filter(ProfessionalProfile.id == int(item_id_str)).first()
+    else:
+        model_cls = {"salon": Salon, "service": Service, "product": Product}[norm_type]
+        target = db.query(model_cls).filter(model_cls.id == item_id_str).first()
+
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"{norm_type.title()} not found.")
+
+    # Enforce 1 review per (user_id, item_type, item_id): upsert in-place
+    review = (
+        db.query(Review)
+        .filter(
+            Review.user_id == user.id,
+            func.lower(Review.item_type) == norm_type,
+            Review.item_id == item_id_str,
+        )
+        .first()
     )
-    db.add(review)
+    if review is not None:
+        review.rating = r_in.rating
+        review.comment = r_in.comment
+    else:
+        review = Review(
+            user_id=user.id,
+            item_id=item_id_str,
+            item_type=norm_type,
+            rating=r_in.rating,
+            comment=r_in.comment,
+        )
+        db.add(review)
     db.commit()
     db.refresh(review)
 
     # Recompute & persist live review aggregates on the target catalog entity
-    norm_type = r_in.item_type.lower()
     agg = (
         db.query(func.count(Review.id), func.avg(Review.rating))
-        .filter(func.lower(Review.item_type) == norm_type, Review.item_id == r_in.item_id)
+        .filter(func.lower(Review.item_type) == norm_type, Review.item_id == item_id_str)
         .first()
     )
     cnt = int(agg[0] or 0) if agg else 0
     avg_rating = round(float(agg[1]), 1) if (agg and agg[1] is not None and cnt > 0) else None
-    model_cls = {"salon": Salon, "service": Service, "product": Product}.get(norm_type)
-    if model_cls is not None:
-        target = db.query(model_cls).filter(model_cls.id == r_in.item_id).first()
-        if target is not None:
-            target.reviews = cnt
-            if avg_rating is not None:
-                target.rating = avg_rating
-            db.commit()
+    target.reviews = cnt
+    if avg_rating is not None:
+        target.rating = avg_rating
+    db.commit()
     cache_service.invalidate_catalog()
 
     return ReviewResponse(

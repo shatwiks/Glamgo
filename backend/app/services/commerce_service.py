@@ -2031,6 +2031,11 @@ class CommerceService:
         is_cod = is_cod_payment_method(parent.payment_method if parent else None)
 
         refund_record_id: Optional[int] = None
+        # 1. Perform restock at most once using restocked_at timestamp guard (after cap validation!)
+        refund_paise_total = int(ret.refund_paise or to_paise(ret.refund_amount))
+        wallet_refund_paise = 0
+        gateway_refund_paise = refund_paise_total
+
         if not is_cod:
             if not parent:
                 raise HTTPException(status_code=400, detail="Parent order not found for refund orchestration.")
@@ -2047,20 +2052,38 @@ class CommerceService:
                 .populate_existing()
                 .first()
             )
-            if not captured_tx or not captured_tx.razorpay_payment_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot initiate gateway refund: order has no captured online payment."
+            remaining_gateway_paise = 0
+            if captured_tx and captured_tx.razorpay_payment_id:
+                remaining_gateway_paise = RefundService._remaining_refundable_paise_locked(
+                    db,
+                    captured_payment_id=captured_tx.razorpay_payment_id,
+                    order_id=parent.id,
+                    cap_paise=to_paise(captured_tx.amount),
                 )
 
-            refund_paise = int(ret.refund_paise or to_paise(ret.refund_amount))
-            if refund_paise > 0:
+            gateway_refund_paise = min(refund_paise_total, remaining_gateway_paise)
+            wallet_refund_paise = max(0, refund_paise_total - gateway_refund_paise)
+            avail_wallet_paise = to_paise(float(getattr(parent, "wallet_credit_applied", 0.0) or 0.0))
+
+            if wallet_refund_paise > avail_wallet_paise:
+                if not captured_tx or not captured_tx.razorpay_payment_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Cannot initiate gateway refund: order has no captured online payment."
+                    )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cumulative refund exceeds remaining refundable amount."
+                )
+
+            if gateway_refund_paise > 0:
+                assert captured_tx is not None and captured_tx.razorpay_payment_id is not None
                 rec, _ = RefundService.create_or_get_refund_intent(
                     db,
                     logical_key=f"return:{ret.id}",
                     refund_type="RETURN",
                     order_id=parent.id,
-                    amount_paise=refund_paise,
+                    amount_paise=gateway_refund_paise,
                     captured_payment_id=captured_tx.razorpay_payment_id,
                     payment_transaction_id=captured_tx.id,
                     suborder_id=suborder.id if suborder else None,
@@ -2093,6 +2116,19 @@ class CommerceService:
             ret.restocked_at = now_utc
             cache_service.invalidate_catalog()
 
+        # 1b. Restore wallet credit portion (once, guarded by refund_status == "NONE")
+        if not is_cod and wallet_refund_paise > 0 and ret.refund_status == "NONE":
+            buyer_row = db.query(User).filter(User.id == ret.customer_id).with_for_update().first()
+            if buyer_row and parent:
+                credit_amt = to_rupees(wallet_refund_paise)
+                buyer_row.wallet_credits = round(float(buyer_row.wallet_credits or 0.0) + credit_amt, 2)
+                parent.wallet_credit_applied = round(max(0.0, float(parent.wallet_credit_applied or 0.0) - credit_amt), 2)
+                db.add(Notification(
+                    user_id=buyer_row.id,
+                    type="wallet",
+                    text=f"₹{credit_amt:.2f} refunded to your GlamGo Wallet for return #{ret.id}.",
+                ))
+
         # 2. Cash-on-Delivery refund handling
         if is_cod:
             if data.cod_refund_confirmed:
@@ -2104,12 +2140,27 @@ class CommerceService:
             db.refresh(ret)
             return ret
 
-        # 3. Zero-paise edge case
-        refund_paise = int(ret.refund_paise or to_paise(ret.refund_amount))
-        if refund_paise <= 0:
+        # 3. Zero-gateway-paise edge case (e.g. 100% wallet-paid order return!)
+        if gateway_refund_paise <= 0:
+            if wallet_refund_paise > 0 and suborder:
+                escrow = (
+                    db.query(SellerEscrowRecord)
+                    .filter(SellerEscrowRecord.suborder_id == suborder.id)
+                    .with_for_update()
+                    .populate_existing()
+                    .first()
+                )
+                if escrow:
+                    credit_amt = to_rupees(wallet_refund_paise)
+                    comm_rev = round(credit_amt * 0.15, 2)
+                    escrow.refunded_amount = round(float(escrow.refunded_amount or 0.0) + credit_amt, 2)
+                    escrow.reversed_commission = round(float(escrow.reversed_commission or 0.0) + comm_rev, 2)
+                    if escrow.refunded_amount >= float(escrow.gross_amount or 0.0) and escrow.status == EscrowStatus.HELD_IN_ESCROW:
+                        escrow.status = EscrowStatus.CLAWBACK_REFUND
             ret.status = ReturnStatus.REFUNDED
-            ret.refund_status = "PROCESSED"
+            ret.refund_status = "WALLET_CREDITED" if wallet_refund_paise > 0 else "PROCESSED"
             ret.refunded_at = now_utc
+            ret.updated_at = now_utc
             db.commit()
             db.refresh(ret)
             return ret
@@ -2390,6 +2441,17 @@ class CommerceService:
 
             ord_obj.status = OrderStatus.CANCELLED
             ord_obj.payment_status = "expired"
+            wallet_used = round(float(getattr(ord_obj, "wallet_credit_applied", 0.0) or 0.0), 2)
+            if wallet_used > 0:
+                buyer_row = db.query(User).filter(User.id == ord_obj.customer_id).with_for_update().first()
+                if buyer_row:
+                    buyer_row.wallet_credits = round(float(buyer_row.wallet_credits or 0.0) + wallet_used, 2)
+                    db.add(Notification(
+                        user_id=buyer_row.id,
+                        type="wallet",
+                        text=f"₹{wallet_used:.2f} returned to your GlamGo Wallet after payment hold expired for order #{ord_obj.id}.",
+                    ))
+                ord_obj.wallet_credit_applied = 0.0
             for sub in (ord_obj.suborders or []):
                 sub.status = SubOrderStatus.CANCELLED
                 sub.cancellation_reason = "Payment hold expired"
@@ -2403,6 +2465,150 @@ class CommerceService:
         if affected_products:
             cache_service.invalidate_catalog()
         return count
+
+    @staticmethod
+    def cancel_order(
+        db: Session,
+        *,
+        order_id: str,
+        actor_user: User,
+        reason: str = "Cancelled",
+        audit_callback=None,
+        commit: bool = True,
+    ) -> Order:
+        """
+        Atomically cancel an order: restock SellerListing inventory + write audit log,
+        sync Product.stock, claw back held escrow, restore wallet credits, flag/mark
+        captured online payments for refund, and emit customer notification.
+        """
+        order = (
+            db.query(Order)
+            .filter(Order.id == order_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+        if not order:
+            raise HTTPException(status_code=404, detail="Order not found.")
+
+        if actor_user.role == UserRole.CUSTOMER:
+            if order.customer_id != actor_user.id:
+                raise HTTPException(status_code=403, detail="Not authorized to cancel this order.")
+            if order.status != OrderStatus.PLACED:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Orders can only be cancelled before they are packed or shipped.",
+                )
+            if any(s.status in (SubOrderStatus.IN_TRANSIT, SubOrderStatus.DELIVERED) for s in (order.suborders or [])):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="One or more items have already shipped and cannot be cancelled.",
+                )
+        elif actor_user.role in (UserRole.ADMIN, UserRole.SELLER):
+            if order.status not in (OrderStatus.PLACED, OrderStatus.PACKED):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Cannot cancel an order in '{order.status.value}' status.",
+                )
+        else:
+            raise HTTPException(status_code=403, detail="Not authorized to cancel this order.")
+
+        if (
+            order.payment_status == "pending"
+            and db.query(PaymentTransaction).filter(PaymentTransaction.order_id == order.id).first()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A payment attempt is awaiting reconciliation; this order cannot be cancelled yet.",
+            )
+
+        prev_payment_status = order.payment_status
+        affected_products = set()
+
+        items_sorted = sorted(list(order.items or []), key=lambda oi: oi.seller_listing_id or 0)
+        lids = sorted({oi.seller_listing_id for oi in items_sorted if oi.seller_listing_id})
+        lmap: Dict[int, SellerListing] = {}
+        for lid in lids:
+            lst = db.query(SellerListing).filter(SellerListing.id == lid).with_for_update().first()
+            if lst:
+                lmap[lid] = lst
+                affected_products.add(lst.product_id)
+
+        for oi in items_sorted:
+            lst = lmap.get(oi.seller_listing_id) if oi.seller_listing_id else None
+            if lst:
+                before_s = int(lst.stock or 0)
+                lst.stock = before_s + int(oi.qty or 0)
+                db.add(InventoryAuditLog(
+                    listing_id=lst.id,
+                    seller_id=lst.seller_id,
+                    action=StockAction.RESERVATION_RELEASE,
+                    quantity_delta=int(oi.qty or 0),
+                    balance_before=before_s,
+                    balance_after=lst.stock,
+                    reference_type="ORDER_CANCEL",
+                    reference_id=order.id,
+                ))
+
+        for sub in (order.suborders or []):
+            if sub.status in (SubOrderStatus.PLACED, SubOrderStatus.PACKED):
+                sub.status = SubOrderStatus.CANCELLED
+                sub.cancellation_reason = reason
+            if sub.escrow_record and sub.escrow_record.status == EscrowStatus.HELD_IN_ESCROW:
+                sub.escrow_record.status = EscrowStatus.CLAWBACK_REFUND
+
+        order.status = OrderStatus.CANCELLED
+
+        wallet_used = round(float(getattr(order, "wallet_credit_applied", 0.0) or 0.0), 2)
+        if wallet_used > 0:
+            buyer = db.query(User).filter(User.id == order.customer_id).with_for_update().first()
+            if buyer:
+                buyer.wallet_credits = round(float(buyer.wallet_credits or 0.0) + wallet_used, 2)
+                db.add(Notification(
+                    user_id=buyer.id,
+                    type="wallet",
+                    text=f"₹{wallet_used:.2f} restored to your GlamGo Wallet for cancelled order #{order.id}.",
+                ))
+            order.wallet_credit_applied = 0.0
+
+        captured_tx = (
+            db.query(PaymentTransaction)
+            .filter(
+                PaymentTransaction.order_id == order.id,
+                PaymentTransaction.refund_id.is_(None),
+                PaymentTransaction.status == "captured",
+            )
+            .order_by(PaymentTransaction.id.desc())
+            .first()
+        )
+        if captured_tx:
+            captured_tx.status = "refund_pending"
+            order.payment_status = "refund_pending"
+
+        for pid in sorted(affected_products):
+            CommerceService.sync_product_stock(db, pid)
+
+        db.add(Notification(
+            user_id=order.customer_id,
+            type="order",
+            text=f"Your order #{order.id} has been cancelled. Reason: {reason}",
+        ))
+        if audit_callback is not None:
+            audit_callback(order, prev_payment_status)
+
+        if commit:
+            db.commit()
+            db.refresh(order)
+            cache_service.invalidate_catalog()
+            from backend.app.services.push_service import PushService
+            PushService.notify_user_async(
+                db,
+                order.customer_id,
+                "Order Cancelled",
+                f"Order #{order.id} was cancelled.",
+                {"type": "order", "id": order.id},
+            )
+        return order
 
     @staticmethod
     def get_seller_financials(db: Session, seller_id: int) -> Dict[str, Any]:

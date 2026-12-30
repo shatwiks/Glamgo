@@ -91,6 +91,17 @@ def _is_expired(expires_at: Optional[datetime]) -> bool:
     return exp_naive <= _utc_now_naive()
 
 
+def _find_users_by_phone(db: Session, norm_phone: str):
+    if len(norm_phone) < 7:
+        return []
+    last4 = norm_phone[-4:]
+    cands = db.query(User).filter(
+        User.phone.isnot(None),
+        User.phone.ilike(f"%{last4}%"),
+    ).all()
+    return [u for u in cands if _normalize_phone_digits(u.phone or "") == norm_phone]
+
+
 @router.post("/register", response_model=Token, dependencies=[Depends(auth_limiter)])
 def register(user_in: UserRegister, db: Session = Depends(get_db)):
     norm_email = user_in.email.strip().lower()
@@ -109,10 +120,19 @@ def register(user_in: UserRegister, db: Session = Depends(get_db)):
         )
     assigned_role = UserRole.CUSTOMER
 
+    clean_phone = user_in.phone.strip() if user_in.phone else None
+    if clean_phone:
+        norm_p = _normalize_phone_digits(clean_phone)
+        if len(norm_p) >= 7 and _find_users_by_phone(db, norm_p):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This mobile number is already linked to another account.",
+            )
+
     user = User(
         email=norm_email,
         full_name=user_in.name.strip(),
-        phone=user_in.phone.strip() if user_in.phone else None,
+        phone=clean_phone,
         hashed_password=hash_password(user_in.password),
         role=assigned_role,
         is_active=True
@@ -301,14 +321,14 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
             detail="Please enter a valid mobile phone number."
         )
 
-    last4 = norm_phone[-4:]
-    active_users = db.query(User).filter(
-        User.is_active == True,
-        User.phone.isnot(None),
-        User.phone.ilike(f"%{last4}%"),
-    ).all()
-    matches = [u for u in active_users if _normalize_phone_digits(u.phone or "") == norm_phone]
+    all_matches = _find_users_by_phone(db, norm_phone)
+    matches = [u for u in all_matches if u.is_active]
 
+    if not matches and all_matches:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated. Please contact support."
+        )
     if len(matches) > 1:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -341,12 +361,8 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
         )
 
     otp = str(secrets.randbelow(900000) + 100000)
-    user.otp_code_hash = _hash_code(otp)
+    user.otp_code_hash = _hash_code(f"sms:{otp}")
     user.otp_expires_at = _utc_now_naive() + timedelta(minutes=10)
-    user.otp_attempts = 0
-    db.commit()
-
-    # Dispatch via SMS service (Fast2SMS / Twilio if configured, or simulated)
     from backend.app.services.sms_service import sms_service
     sms_service.send_otp(user.phone or payload.phone, otp)
 
@@ -362,17 +378,13 @@ def request_mobile_otp(payload: MobileOtpRequest, db: Session = Depends(get_db))
 @router.post("/otp/verify", response_model=Token, dependencies=[Depends(auth_limiter)])
 def verify_mobile_otp(payload: MobileOtpVerify, db: Session = Depends(get_db)):
     norm_phone = _normalize_phone_digits(payload.phone)
-    last4 = norm_phone[-4:] if len(norm_phone) >= 4 else norm_phone
-    active_users = (
-        db.query(User).filter(
-            User.is_active == True,
-            User.phone.isnot(None),
-            User.phone.ilike(f"%{last4}%"),
-        ).all()
-        if len(norm_phone) >= 7
-        else []
-    )
-    matches = [u for u in active_users if _normalize_phone_digits(u.phone or "") == norm_phone]
+    all_matches = _find_users_by_phone(db, norm_phone)
+    matches = [u for u in all_matches if u.is_active]
+    if not matches and all_matches:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated. Please contact support.",
+        )
 
     if len(matches) > 1:
         raise HTTPException(
@@ -397,7 +409,7 @@ def verify_mobile_otp(payload: MobileOtpVerify, db: Session = Depends(get_db)):
             detail="Invalid or expired OTP.",
         )
 
-    if not hmac.compare_digest(_hash_code(payload.otp), user.otp_code_hash):
+    if not hmac.compare_digest(_hash_code(f"sms:{payload.otp}"), user.otp_code_hash):
         user.otp_attempts = int(user.otp_attempts or 0) + 1
         if user.otp_attempts >= MAX_CODE_ATTEMPTS:
             user.otp_code_hash = None
@@ -469,7 +481,7 @@ def request_email_otp(payload: EmailOtpRequest, db: Session = Depends(get_db)):
         )
 
     otp = str(secrets.randbelow(900000) + 100000)
-    user.otp_code_hash = _hash_code(otp)
+    user.otp_code_hash = _hash_code(f"email:{otp}")
     user.otp_expires_at = _utc_now_naive() + timedelta(minutes=10)
     user.otp_attempts = 0
     db.commit()
@@ -511,7 +523,7 @@ def verify_email_otp(payload: EmailOtpVerify, db: Session = Depends(get_db)):
             detail="Invalid or expired OTP."
         )
 
-    if not hmac.compare_digest(_hash_code(payload.otp), user.otp_code_hash):
+    if not hmac.compare_digest(_hash_code(f"email:{payload.otp}"), user.otp_code_hash):
         user.otp_attempts = int(user.otp_attempts or 0) + 1
         if user.otp_attempts >= MAX_CODE_ATTEMPTS:
             user.otp_code_hash = None
@@ -726,24 +738,23 @@ async def receive_whatsapp_webhook(request: Request, db: Session = Depends(get_d
                 if len(norm_phone) < 7:
                     continue
 
-                last4 = norm_phone[-4:]
-                active_users = (
-                    db.query(User)
-                    .filter(
-                        User.is_active == True,
-                        User.phone.isnot(None),
-                        User.phone.ilike(f"%{last4}%"),
-                    )
-                    .all()
-                )
-                matches = [u for u in active_users if _normalize_phone_digits(u.phone or "") == norm_phone]
-
-                if len(matches) > 1:
+                all_matches = _find_users_by_phone(db, norm_phone)
+                if len(all_matches) > 1:
+                    ch.status = "rejected"
+                    ch.failure_reason = "Multiple accounts use this number. Please sign in with Email OTP or Password."
+                    db.commit()
                     continue
-                if matches:
-                    user = matches[0]
+                if all_matches:
+                    user = all_matches[0]
+                    if not user.is_active:
+                        ch.status = "rejected"
+                        ch.failure_reason = "This account has been deactivated. Please contact support."
+                        db.commit()
+                        continue
                     if user.role == UserRole.ADMIN:
-                        # Administrator accounts cannot sign in via WhatsApp
+                        ch.status = "rejected"
+                        ch.failure_reason = "Administrator accounts must sign in with email and password."
+                        db.commit()
                         continue
                 else:
                     default_email = f"wa_{norm_phone}@glamgo.in"
@@ -782,6 +793,9 @@ def get_whatsapp_login_status(session_id: str, db: Session = Depends(get_db)):
     )
     if not ch or ch.status == "consumed" or _is_expired(ch.expires_at):
         return {"status": "expired"}
+
+    if ch.status == "rejected":
+        return {"status": "rejected", "detail": ch.failure_reason or "WhatsApp sign-in is unavailable for this number."}
 
     if ch.status == "pending":
         exp_naive = ch.expires_at.replace(tzinfo=None) if ch.expires_at.tzinfo else ch.expires_at

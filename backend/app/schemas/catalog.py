@@ -1,5 +1,5 @@
 from typing import Dict, List, Optional, Literal
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 Audience = Literal["women", "men", "unisex"]
@@ -169,8 +169,8 @@ class ProductCreate(BaseModel):
     brand: str
     name: str
     category: str
-    price: float
-    old: Optional[float] = 0.0
+    price: float = Field(..., gt=0)
+    old: Optional[float] = Field(0.0, ge=0)
     img: str
     tag: Optional[str] = ""
     description: str
