@@ -150,7 +150,7 @@ def test_concierge_config(client):
 def test_concierge_fallback_facial_hair_products_and_bookings(client):
     facial = client.post('/api/v1/concierge/chat', json={
         'message': 'Recommend a facial for glowing skin',
-        'location': 'Bandra West, Mumbai',
+        'location': 'Indiranagar, Bengaluru',
         'audience': 'women',
     })
     assert facial.status_code == 200
@@ -158,6 +158,16 @@ def test_concierge_fallback_facial_hair_products_and_bookings(client):
     assert facial_body['source'] == 'fallback'
     assert 'The Signature Facial' in facial_body['reply']
     assert any(a['action'] == 'book-home' and a['id'] == 's1' for a in facial_body['actions'])
+
+    mumbai = client.post('/api/v1/concierge/chat', json={
+        'message': 'Recommend a facial for glowing skin',
+        'location': 'Bandra West, Mumbai',
+        'audience': 'women',
+    })
+    assert mumbai.status_code == 200
+    mumbai_body = mumbai.json()
+    assert 'Bengaluru only' in mumbai_body['reply']
+    assert not any(a.get('action') == 'book-home' for a in mumbai_body['actions'])
 
     men_hair = client.post('/api/v1/concierge/chat', json={
         'message': 'Need a beard trim and haircut',

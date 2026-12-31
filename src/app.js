@@ -429,7 +429,10 @@ async function requestLiveLocation({ silent = false } = {}) {
       state.location = resolved.label;
       state.locationCity = resolved.city;
     }
-    if (!silent) state.locationManuallySet = true;
+    if (!silent) {
+      state.locationManuallySet = true;
+      state.locationPrompted = true;
+    }
     state.salonDistanceFilter = 'all';
     persist();
     if (!silent || (resolved && resolved.city.toLowerCase() !== prevCity.toLowerCase())) {
@@ -1364,6 +1367,7 @@ const defaults = {
   location:'Indiranagar, Bengaluru',
   locationCity: 'Bengaluru',
   locationManuallySet: false,
+  locationPrompted: false,
   userCoords: null,
   walletCredits: 0,
   referralCode: '',
@@ -1427,6 +1431,7 @@ const state = {
     ? 'Bengaluru'
     : (saved.locationCity || normalizeCity(saved.location || 'Indiranagar, Bengaluru')),
   locationManuallySet: Boolean(saved.locationManuallySet),
+  locationPrompted: Boolean(saved.locationPrompted || saved.locationManuallySet),
   signedIn: Boolean((tokenStorage.get() || tokenStorage.getRefresh()) && saved.signedIn),
   experience: saved.experience || 'home',
   view: 'landing',
@@ -5602,6 +5607,8 @@ async function action(el){
   else if(a==='switch-to-bengaluru'){
     state.location='Indiranagar, Bengaluru';
     state.locationCity='Bengaluru';
+    state.locationManuallySet=true;
+    state.locationPrompted=true;
     state.userCoords=AREA_COORDS.indiranagar || AREA_COORDS.bengaluru;
     state.salonDistanceFilter='all';
     state.modal=null;
@@ -5697,6 +5704,7 @@ async function action(el){
     state.view = 'landing';
     render();
     window.scrollTo({top:0,behavior:'instant'});
+    setTimeout(maybePromptLocationOnce, 350);
   }
   else if(a==='stitch-onboard-finish'){
     try { localStorage.setItem('glamgo-stitch-intro-seen', '1'); } catch {}
@@ -5710,6 +5718,7 @@ async function action(el){
     }
     render();
     window.scrollTo({top:0,behavior:'instant'});
+    if (state.view === 'landing') setTimeout(maybePromptLocationOnce, 350);
   }
   else if(a==='stitch-replay-intro'){
     try { localStorage.removeItem('glamgo-stitch-intro-seen'); } catch {}
@@ -5736,6 +5745,8 @@ async function action(el){
     const picked = cityMap[id] || cityMap.Bengaluru;
     state.location = picked.label;
     state.locationCity = id || 'Bengaluru';
+    state.locationManuallySet = true;
+    state.locationPrompted = true;
     state.userCoords = picked.coords;
     persist();
     void loadCatalogFeeds();
@@ -5760,6 +5771,7 @@ async function action(el){
     state.location=id;
     state.locationCity=normalizeCity(id);
     state.locationManuallySet=true;
+    state.locationPrompted=true;
     state.userCoords=null;
     state.salonDistanceFilter='all';
     state.modal=null;
@@ -7540,6 +7552,7 @@ document.addEventListener('submit', async e => {
     state.location = nextLoc;
     state.locationCity = matchesDraft ? (locationDraft.city || normalizeCity(nextLoc)) : normalizeCity(nextLoc);
     state.locationManuallySet = true;
+    state.locationPrompted = true;
     state.userCoords = matchesDraft ? locationDraft.coords : null;
     state.salonDistanceFilter = 'all';
     state.modal = null;
@@ -8664,6 +8677,21 @@ async function reconcileMobileStateOnResume() {
 
 let stitchSplashTimer = null;
 
+function maybePromptLocationOnce() {
+  if (state.locationPrompted || state.locationManuallySet) return;
+  if (state.modal || state.view !== 'landing') return;
+  state.locationPrompted = true;
+  persist();
+  locationDraft = {
+    label: state.location,
+    city: state.locationCity || 'Bengaluru',
+    coords: state.userCoords,
+    pending: false,
+  };
+  state.modal = 'location';
+  render();
+}
+
 // Initial boot and background live sync
 async function init() {
   await initSecureTokenStorage();
@@ -8699,6 +8727,7 @@ async function init() {
     }
   }
   render();
+  setTimeout(maybePromptLocationOnce, 350);
 
   void initNativeShell({
     onBackButton: handleNativeBackButton,

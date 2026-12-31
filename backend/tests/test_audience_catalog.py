@@ -57,8 +57,9 @@ def test_admin_classification_validation_and_catalogue_response(client):
     assert c.put(url, headers=headers(2,'seller'), json={'audience':'men'}).status_code == 403
     assert c.put(url, headers=headers(1,'admin'), json={'audience':'bogus'}).status_code == 422
     assert c.put(url, headers=headers(1,'admin'), json={'audience':'men'}).status_code == 200
-    items = c.get('/api/v1/catalog/services?city=Mumbai').json()
+    items = c.get('/api/v1/catalog/services?city=Bengaluru').json()
     assert items[0]['audience'] == 'men'
+    assert c.get('/api/v1/catalog/services?city=Mumbai').json() == []
 
 
 def test_seller_can_classify_only_owned_product(client):

@@ -4,6 +4,23 @@
 
 ---
 
+## Prompt Entry — `2027-01-01`: One-Time Startup Location Prompt & CI/CD Green Fixes
+
+**Objective & Timestamp:** Ask for location once on first startup and keep the saved location permanently until changed, plus fix the failing GitHub Actions CI/CD tests and harden Render keep-alive retries (`2027-01-01T01:40+05:30`).
+
+### Modified Files
+- `src/app.js`: Added `locationPrompted` state (`defaults` + hydration), ensured every explicit location setter (`requestLiveLocation(!silent)`, `switch-to-bengaluru`, `stitch-pick-city`, `location-set`, `#location-form`) persists `locationManuallySet = true` and `locationPrompted = true`, and added `maybePromptLocationOnce()` called 350ms after `init()`, `stitch-onboard-skip`, and `stitch-onboard-finish` (when entering `'landing'`).
+- `backend/tests/test_audience_catalog.py`: Updated service audience lookup from `city=Mumbai` to `city=Bengaluru` and asserted `city=Mumbai` returns `[]`.
+- `backend/tests/test_concierge.py`: Updated facial recommendation check to `Indiranagar, Bengaluru` and added a `Bandra West, Mumbai` assertion confirming the Bengaluru-only notice with no `book-home` action.
+- `.github/workflows/production-ci.yml`: Added idempotent `ensure_phase13_schema_columns(engine)` and `ensure_performance_indexes(engine)` bootstrap right after `alembic upgrade head`.
+- `.github/workflows/keep-alive.yml`: Hardened Render cold-start tolerance to `timeout-minutes: 6` with **5 × 60s** curl attempts and `sleep 10`.
+
+### Verification Results
+- `pytest backend/tests -q --tb=short` (all 14 files, temp SQLite DB) — **61 passed** (`ALL_PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **7.14s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2027-01-01`: Fix Repeated Logouts & Silent GPS Location Overwrite (Local)
 
 **Objective & Timestamp:** Fix repeated unexpected sign-outs during cold starts/token refreshes and stop silent geolocation from resetting the user's location away from Bengaluru (`2027-01-01T01:30+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` (not yet committed/pushed).

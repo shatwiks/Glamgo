@@ -13,19 +13,19 @@ jobs:
   ping-render-backend:
     name: Ping /health/live
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 6
 
     steps:
-      - name: Keep Render backend awake (3 progressive attempts)
+      - name: Keep Render backend awake (5 progressive attempts)
         run: |
-          for i in 1 2 3; do
-            echo "Attempt $i/3 at $(date -u +%Y-%m-%dT%H:%M:%SZ)..."
-            if curl -fsS --max-time 45 "https://glamgo-backend-lqn6.onrender.com/health/live"; then
+          for i in 1 2 3 4 5; do
+            echo "Attempt $i/5 at $(date -u +%Y-%m-%dT%H:%M:%SZ)..."
+            if curl -fsS --max-time 60 "https://glamgo-backend-lqn6.onrender.com/health/live"; then
               echo ""
               echo "Backend is alive and responding."
               exit 0
             fi
-            sleep 6
+            sleep 10
           done
-          echo "Backend did not respond after 3 attempts."
+          echo "Backend did not respond after 5 attempts."
           exit 1

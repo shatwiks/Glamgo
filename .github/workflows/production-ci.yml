@@ -54,9 +54,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
 
-      - name: Run Alembic migrations
+      - name: Run Alembic migrations & runtime schema sync
         run: |
           alembic upgrade head
+          python -c "from backend.app.core.database import engine, ensure_phase13_schema_columns, ensure_performance_indexes; ensure_phase13_schema_columns(engine); ensure_performance_indexes(engine)"
 
       - name: Run Pytest Regression Suite
         run: |
