@@ -12,7 +12,7 @@
 - `src/app.js`: Added `locationPrompted` state (`defaults` + hydration), ensured every explicit location setter (`requestLiveLocation(!silent)`, `switch-to-bengaluru`, `stitch-pick-city`, `location-set`, `#location-form`) persists `locationManuallySet = true` and `locationPrompted = true`, and added `maybePromptLocationOnce()` called 350ms after `init()`, `stitch-onboard-skip`, and `stitch-onboard-finish` (when entering `'landing'`).
 - `backend/tests/test_audience_catalog.py`: Updated service audience lookup from `city=Mumbai` to `city=Bengaluru` and asserted `city=Mumbai` returns `[]`.
 - `backend/tests/test_concierge.py`: Updated facial recommendation check to `Indiranagar, Bengaluru` and added a `Bandra West, Mumbai` assertion confirming the Bengaluru-only notice with no `book-home` action.
-- `.github/workflows/production-ci.yml`: Added idempotent `ensure_phase13_schema_columns(engine)` and `ensure_performance_indexes(engine)` bootstrap right after `alembic upgrade head`.
+- `.github/workflows/production-ci.yml`: Added idempotent `ensure_phase13_schema_columns(engine)` and `ensure_performance_indexes(engine)` bootstrap right after `alembic upgrade head`; fixed `actions/setup-buildx-action@v3` → `docker/setup-buildx-action@v3` in `container-build`.
 - `.github/workflows/keep-alive.yml`: Hardened Render cold-start tolerance to `timeout-minutes: 6` with **5 × 60s** curl attempts and `sleep 10`.
 
 ### Verification Results
