@@ -4,6 +4,26 @@
 
 ---
 
+## Prompt Entry — `2027-01-01`: Fix Repeated Logouts & Silent GPS Location Overwrite (Local)
+
+**Objective & Timestamp:** Fix repeated unexpected sign-outs during cold starts/token refreshes and stop silent geolocation from resetting the user's location away from Bengaluru (`2027-01-01T01:30+05:30`). Kept **local** on `release/54ba3db` per `glamgo-push-policy.md` (not yet committed/pushed).
+
+### Modified Files
+- `backend/app/core/config.py`: Extended `ACCESS_TOKEN_EXPIRE_MINUTES` from `30` → `1440` (24 hours) and `REFRESH_TOKEN_EXPIRE_DAYS` from `30` → `90` (90 days) to drastically reduce refresh churn on cold starts.
+- `src/api.js`: Added single-flight `refreshAccessTokenSingleFlight()` returning `{ status: 'ok' | 'invalid' | 'transient' }` with cold-start retry; preserved tokens on `429`/`5xx`/HTML wake/network errors; tagged HTTP errors with `status` and genuine expired/rejected refresh sessions with `authInvalid = true`; reused the shared helper inside `apiUploadPartnerFile()`.
+- `src/app.js`:
+  - Changed default location from `'Bandra West, Mumbai'` → `'Indiranagar, Bengaluru'` (`locationCity: 'Bengaluru'`, `locationManuallySet: false`) and updated `AREA_COORDS.mumbai` fallbacks in map/location handlers to `AREA_COORDS.bengaluru`.
+  - Migrated returning users still on the old Mumbai default (`!saved.locationManuallySet`) to Bengaluru and preserved manual picks via `locationManuallySet = true`.
+  - Removed automatic `requestLiveLocation({ silent: true })` from `init()` so GPS only runs when the user explicitly clicks **"Use live location"**.
+  - Updated initial `signedIn` check to include refresh tokens, persisted account state after `hydrateSession()` succeeds, and restricted auto-logout strictly to `sessionErr?.authInvalid === true` (or `401` with no refresh token and non-network error).
+- `backend/tests/test_qa_remediation.py`: Added `test_token_lifetimes_and_refresh_rotation()`.
+
+### Verification Results
+- `pytest backend/tests/test_qa_remediation.py backend/tests/test_whatsapp_login.py backend/tests/test_admin_governance.py backend/tests/test_scaling_and_telemetry.py -q` (temp SQLite DB) — **20 passed** (`PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **2.61s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2026-12-31`: Final Production Audit & Remediation (Waves 1–6)
 
 **Objective & Timestamp:** Execute the complete 6-wave GlamGo Final Production Audit & Remediation Plan across Backend and Web/Mobile-Web, verify all suites, and prepare commit/push to `origin/release/54ba3db` (`2026-12-31T03:25+05:30`).

@@ -22,6 +22,75 @@ const COLD_RETRY_DELAY_MS = 3500;
 
 let lastWarmAt = 0;
 let wakePromise = null;
+let inFlightRefreshPromise = null;
+
+async function refreshAccessTokenSingleFlight() {
+  const refreshToken = tokenStorage.getRefresh();
+  if (!refreshToken) return { status: 'invalid' };
+  if (inFlightRefreshPromise) return inFlightRefreshPromise;
+
+  inFlightRefreshPromise = (async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const refreshRes = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken })
+        });
+        if (refreshRes.status === 401 || refreshRes.status === 403) {
+          tokenStorage.remove();
+          tokenStorage.removeRefresh();
+          return { status: 'invalid' };
+        }
+        if (refreshRes.status === 429 || refreshRes.status >= 502) {
+          if (attempt === 0) {
+            await delay(COLD_RETRY_DELAY_MS);
+            continue;
+          }
+          return { status: 'transient' };
+        }
+        if (!refreshRes.ok) {
+          return { status: 'transient' };
+        }
+        const ct = String(refreshRes.headers?.get?.('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) {
+          if (attempt === 0) {
+            await delay(COLD_RETRY_DELAY_MS);
+            continue;
+          }
+          return { status: 'transient' };
+        }
+        const text = await refreshRes.text();
+        if (text.trimStart().startsWith('<')) {
+          if (attempt === 0) {
+            await delay(COLD_RETRY_DELAY_MS);
+            continue;
+          }
+          return { status: 'transient' };
+        }
+        const refreshData = text ? JSON.parse(text) : null;
+        if (refreshData?.access_token) {
+          tokenStorage.set(refreshData.access_token);
+          tokenStorage.setRefresh(refreshData.refresh_token || refreshToken);
+          lastWarmAt = Date.now();
+          return { status: 'ok', token: refreshData.access_token };
+        }
+        return { status: 'transient' };
+      } catch (refreshErr) {
+        if (attempt === 0) {
+          await delay(COLD_RETRY_DELAY_MS);
+          continue;
+        }
+        return { status: 'transient', error: refreshErr };
+      }
+    }
+    return { status: 'transient' };
+  })().finally(() => {
+    inFlightRefreshPromise = null;
+  });
+
+  return inFlightRefreshPromise;
+}
 
 function isBackendRecentlyWarm() {
   return lastWarmAt > 0 && Date.now() - lastWarmAt < WARM_WINDOW_MS;
@@ -145,32 +214,21 @@ export async function apiRequest(endpoint, options = {}) {
     // MAJ-07: Intercept 401 Unauthorized for transparent token refresh (allow /auth/me; skip auth flows & /payments/ gateway errors)
     const isNonRefreshableAuth = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/otp/', '/auth/whatsapp/', '/auth/password-reset/'].some(p => endpoint.startsWith(p));
     if (res.status === 401 && !options._retry && !isNonRefreshableAuth && !endpoint.startsWith('/payments/')) {
-      const refreshToken = tokenStorage.getRefresh();
-      if (refreshToken) {
-        try {
-          const refreshRes = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh_token: refreshToken })
-          });
-          if (refreshRes.ok) {
-            const refreshData = await refreshRes.json();
-            tokenStorage.set(refreshData.access_token);
-            tokenStorage.setRefresh(refreshData.refresh_token);
-            headers['Authorization'] = `Bearer ${refreshData.access_token}`;
-            return await apiRequest(endpoint, { ...options, _retry: true, headers });
-          } else {
-            tokenStorage.remove();
-            tokenStorage.removeRefresh();
-          }
-        } catch (refreshErr) {
-          if (!refreshErr?.isNetworkError) {
-            tokenStorage.remove();
-            tokenStorage.removeRefresh();
-          }
-          throw refreshErr;
-        }
+      const refreshed = await refreshAccessTokenSingleFlight();
+      if (refreshed.status === 'ok') {
+        headers['Authorization'] = `Bearer ${refreshed.token}`;
+        return await apiRequest(endpoint, { ...options, _retry: true, headers });
       }
+      if (refreshed.status === 'transient') {
+        const wakeErr = new Error('GlamGo servers are waking up. Please try again in a moment.');
+        wakeErr.isNetworkError = true;
+        wakeErr.status = 503;
+        throw wakeErr;
+      }
+      const authErr = new Error('Session expired. Please sign in again.');
+      authErr.status = 401;
+      authErr.authInvalid = true;
+      throw authErr;
     }
 
     if (!res.ok) {
@@ -178,6 +236,7 @@ export async function apiRequest(endpoint, options = {}) {
       if (ct.includes('text/html') || res.status === 429 || res.status >= 502) {
         const wakeErr = new Error('GlamGo servers are waking up. Please try again in a moment.');
         wakeErr.isNetworkError = true;
+        wakeErr.status = res.status;
         throw wakeErr;
       }
       let errMsg = `Request failed (HTTP ${res.status})`;
@@ -192,7 +251,9 @@ export async function apiRequest(endpoint, options = {}) {
           errMsg = errData.message;
         }
       } catch {}
-      throw new Error(errMsg);
+      const httpErr = new Error(errMsg);
+      httpErr.status = res.status;
+      throw httpErr;
     }
 
     const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
@@ -506,19 +567,9 @@ export async function apiUploadPartnerFile(file, category = 'document') {
     }, 30000);
 
     if (res.status === 401 && !retry) {
-      const refreshToken = tokenStorage.getRefresh();
-      if (refreshToken) {
-        const refreshRes = await fetchWithTimeout(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (refreshRes.ok) {
-          const refreshData = await refreshRes.json();
-          tokenStorage.set(refreshData.access_token);
-          tokenStorage.setRefresh(refreshData.refresh_token);
-          return await runUpload(true);
-        }
+      const refreshed = await refreshAccessTokenSingleFlight();
+      if (refreshed.status === 'ok') {
+        return await runUpload(true);
       }
     }
 

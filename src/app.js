@@ -429,6 +429,7 @@ async function requestLiveLocation({ silent = false } = {}) {
       state.location = resolved.label;
       state.locationCity = resolved.city;
     }
+    if (!silent) state.locationManuallySet = true;
     state.salonDistanceFilter = 'all';
     persist();
     if (!silent || (resolved && resolved.city.toLowerCase() !== prevCity.toLowerCase())) {
@@ -538,7 +539,7 @@ async function mountLocationPickerMap() {
   if (currentLocEl && !currentLocEl._leaflet_id) {
     const center = Array.isArray(locationDraft?.coords)
       ? locationDraft.coords
-      : (resolveSalonCoords({ area: locationDraft?.label || state.location }) || AREA_COORDS.mumbai);
+      : (resolveSalonCoords({ area: locationDraft?.label || state.location }) || AREA_COORDS.bengaluru);
     const map = L.map(currentLocEl, {
       scrollWheelZoom: false,
       zoomAnimation: false,
@@ -1360,8 +1361,9 @@ const defaults = {
   experience: 'home',
   audience: 'women',
   user: null,
-  location:'Bandra West, Mumbai',
-  locationCity: '',
+  location:'Indiranagar, Bengaluru',
+  locationCity: 'Bengaluru',
+  locationManuallySet: false,
   userCoords: null,
   walletCredits: 0,
   referralCode: '',
@@ -1418,7 +1420,14 @@ try { saved = JSON.parse(localStorage.getItem('glamgo-state') || '{}'); } catch 
 const state = {
   ...defaults,
   ...saved,
-  signedIn: Boolean(tokenStorage.get() && saved.signedIn),
+  location: (!saved.locationManuallySet && (!saved.location || saved.location === 'Bandra West, Mumbai'))
+    ? 'Indiranagar, Bengaluru'
+    : (saved.location || 'Indiranagar, Bengaluru'),
+  locationCity: (!saved.locationManuallySet && (!saved.location || saved.location === 'Bandra West, Mumbai'))
+    ? 'Bengaluru'
+    : (saved.locationCity || normalizeCity(saved.location || 'Indiranagar, Bengaluru')),
+  locationManuallySet: Boolean(saved.locationManuallySet),
+  signedIn: Boolean((tokenStorage.get() || tokenStorage.getRefresh()) && saved.signedIn),
   experience: saved.experience || 'home',
   view: 'landing',
   mobileTab: 'home',
@@ -5743,13 +5752,14 @@ async function action(el){
       if(input) input.value = id;
       const save = document.querySelector('#location-form button[type="submit"]');
       if(save) save.disabled = false;
-      const pinCoords = resolveSalonCoords({ area: id }) || AREA_COORDS.mumbai;
+      const pinCoords = resolveSalonCoords({ area: id }) || AREA_COORDS.bengaluru;
       if(activeLocationMap) activeLocationMap.setView(pinCoords, 13);
       if(activeLocationMarker) activeLocationMarker.setLatLng(pinCoords);
       return;
     }
     state.location=id;
     state.locationCity=normalizeCity(id);
+    state.locationManuallySet=true;
     state.userCoords=null;
     state.salonDistanceFilter='all';
     state.modal=null;
@@ -7529,6 +7539,7 @@ document.addEventListener('submit', async e => {
     const matchesDraft = locationDraft && nextLoc === locationDraft.label;
     state.location = nextLoc;
     state.locationCity = matchesDraft ? (locationDraft.city || normalizeCity(nextLoc)) : normalizeCity(nextLoc);
+    state.locationManuallySet = true;
     state.userCoords = matchesDraft ? locationDraft.coords : null;
     state.salonDistanceFilter = 'all';
     state.modal = null;
@@ -8656,7 +8667,9 @@ let stitchSplashTimer = null;
 // Initial boot and background live sync
 async function init() {
   await initSecureTokenStorage();
-  if (isNativeApp() && !tokenStorage.get() && !tokenStorage.getRefresh()) {
+  if ((tokenStorage.get() || tokenStorage.getRefresh()) && saved.signedIn) {
+    state.signedIn = true;
+  } else if (isNativeApp() && !tokenStorage.get() && !tokenStorage.getRefresh()) {
     state.signedIn = false;
   }
 
@@ -8734,7 +8747,6 @@ async function init() {
     });
   }
 
-  requestLiveLocation({ silent: true });
   try {
     const hydrateSession = async () => {
       if (!tokenStorage.get() && !tokenStorage.getRefresh()) return;
@@ -8758,6 +8770,7 @@ async function init() {
           state.walletCredits = Number(myRw.value.wallet_credits || 0);
           state.referralCode = myRw.value.referral_code || state.referralCode;
         }
+        persist();
 
         if(me.role === 'admin'){
           if(window.location.hash === '#admin' || window.location.pathname === '/admin'){
@@ -8766,10 +8779,11 @@ async function init() {
           await loadAdminData();
         }
       } catch (sessionErr) {
-        if (!sessionErr?.isNetworkError) {
+        if (sessionErr?.authInvalid === true || (sessionErr?.status === 401 && !sessionErr?.isNetworkError && !tokenStorage.getRefresh())) {
           tokenStorage.remove();
           tokenStorage.removeRefresh();
           state.signedIn = false;
+          persist();
         }
       }
       if (canSafelyBackgroundRender()) render();

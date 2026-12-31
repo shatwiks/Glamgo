@@ -674,3 +674,26 @@ def test_professional_review_and_duplicate_upsert():
     finally:
         app.dependency_overrides.clear()
         db.close()
+
+
+def test_token_lifetimes_and_refresh_rotation():
+    from backend.app.core.config import settings
+    from backend.app.core.security import create_refresh_token
+
+    assert settings.ACCESS_TOKEN_EXPIRE_MINUTES >= 1440
+    assert settings.REFRESH_TOKEN_EXPIRE_DAYS >= 90
+
+    client, db = _make_client()
+    try:
+        valid_refresh = create_refresh_token(11, "customer")
+        r_ok = client.post("/api/v1/auth/refresh", json={"refresh_token": valid_refresh})
+        assert r_ok.status_code == 200, r_ok.text
+        data = r_ok.json()
+        assert data["access_token"]
+        assert data["refresh_token"]
+
+        r_bad = client.post("/api/v1/auth/refresh", json={"refresh_token": "invalid.token.value"})
+        assert r_bad.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
