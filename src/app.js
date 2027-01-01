@@ -1461,6 +1461,7 @@ const state = {
   modal: null,
   menu: false,
   mobileMenu: false,
+  dashDrawerOpen: false,
   searchOpen: false,
   query: '',
   homeCategory: 'All',
@@ -3049,10 +3050,113 @@ function renderSupportChannelsHtml() {
   '</div>';
 }
 
+function renderDashSidebar({
+  ariaLabel = 'Dashboard navigation',
+  brandTitle = 'GlamGo',
+  brandSubtitle = 'WORKSPACE',
+  userName = 'Guest',
+  userEmail = '',
+  userRoleBadge = '',
+  filterPlaceholder = 'Find a section...',
+  roleSwitcherHtml = '',
+  groups = [],
+  footerHtml = ''
+}) {
+  const initials = String(userName || 'GG').split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'GG';
+  const navHtml = groups.map(g => {
+    const itemsHtml = (g.items || []).map(it => {
+      const badgeVal = Number(it.badge || 0);
+      const badgeHtml = badgeVal > 0
+        ? '<span class="dash-nav-badge' + (it.badgeTone === 'danger' ? ' danger' : '') + '">' + badgeVal + '</span>'
+        : '';
+      const searchText = [it.label, it.subtitle || '', g.title || ''].join(' ').toLowerCase();
+      return '<button type="button" class="dash-nav-btn' + (it.active ? ' active' : '') + '"' +
+        (it.active ? ' aria-current="page"' : '') +
+        ' data-action="' + esc(it.action) + '" data-id="' + esc(it.id) + '"' +
+        ' data-nav-label="' + esc(searchText) + '">' +
+        '<span class="dash-nav-ico">' + icon(it.icon || 'grid', 15) + '</span>' +
+        '<span class="dash-nav-copy"><strong>' + esc(it.label) + '</strong>' + (it.subtitle ? '<small>' + esc(it.subtitle) + '</small>' : '') + '</span>' +
+        badgeHtml +
+        '</button>';
+    }).join('');
+    return '<div class="dash-nav-group-wrap">' +
+      (g.title ? '<div class="dash-nav-group-label">' + esc(g.title) + '</div>' : '') +
+      '<div class="dash-nav-list">' + itemsHtml + '</div>' +
+      '</div>';
+  }).join('');
+
+  return '<div class="dash-drawer-backdrop" data-action="dash-drawer-close" aria-hidden="true"></div>' +
+    '<aside id="dash-sidebar-drawer" class="dash-sidebar-v2" role="navigation" aria-label="' + esc(ariaLabel) + '">' +
+      '<div class="dash-sb-top">' +
+        '<div class="dash-sb-brand-row">' +
+          '<button type="button" class="dash-sb-brand" data-action="landing">' +
+            '<img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img">' +
+            '<span class="dash-sb-brand-meta"><strong>' + esc(brandTitle) + '</strong><small>' + esc(brandSubtitle) + '</small></span>' +
+          '</button>' +
+          '<button type="button" class="dash-drawer-close" data-action="dash-drawer-close" aria-label="Close navigation menu">' + icon('close', 18) + '</button>' +
+        '</div>' +
+        '<div class="dash-sb-identity">' +
+          '<span class="dash-sb-avatar">' + esc(initials) + '</span>' +
+          '<div class="dash-sb-identity-text"><strong>' + esc(userName) + '</strong>' + (userEmail ? '<small>' + esc(userEmail) + '</small>' : '') + '</div>' +
+          (userRoleBadge ? '<span class="dash-sb-role-pill">' + esc(userRoleBadge) + '</span>' : '') +
+        '</div>' +
+        roleSwitcherHtml +
+        '<label class="dash-sb-search">' + icon('search', 14) +
+          '<input type="search" data-sidebar-filter placeholder="' + esc(filterPlaceholder) + '" aria-label="Filter dashboard sections" autocomplete="off">' +
+        '</label>' +
+      '</div>' +
+      '<div class="dash-sb-scroll">' + navHtml + '<div class="dash-sb-empty" data-sidebar-empty hidden>No matching sections found.</div></div>' +
+      (footerHtml ? '<div class="dash-sb-foot">' + footerHtml + '</div>' : '') +
+    '</aside>';
+}
+
 function account(){
-  const tabs = ['Overview','Personal information','Saved addresses','My bookings','My orders','Wishlist','Payment methods','Notifications','Coupons & rewards','Reviews','Customer support'];
+  const isAdmin = state.user?.role === 'admin';
+  const isPartner = ['professional','salon_owner','seller','admin'].includes(String(state.user?.role || '').toLowerCase());
+  const unreadCount = (state.notifications || []).filter(n => !n.is_read).length;
+  const tabMeta = {
+    'Overview': { icon: 'grid', sub: 'Summary & quick links' },
+    'Personal information': { icon: 'user', sub: 'Name, email, phone & privacy' },
+    'Saved addresses': { icon: 'pin', sub: 'Delivery & home-service pins' },
+    'My bookings': { icon: 'calendar', sub: 'At-home & salon visits' },
+    'My orders': { icon: 'bag', sub: 'Beauty store orders' },
+    'Wishlist': { icon: 'heart', sub: 'Saved favourites' },
+    'Notifications': { icon: 'bell', sub: 'Alerts & updates' },
+    'Coupons & rewards': { icon: 'spark', sub: 'Wallet credits & codes' },
+    'Payment methods': { icon: 'shield', sub: 'UPI, cards & cash' },
+    'Reviews': { icon: 'star', sub: 'Ratings you shared' },
+    'Customer support': { icon: 'whatsapp', sub: 'Help desk & tickets' }
+  };
+  const accountGroups = [
+    {
+      title: 'Account',
+      items: [
+        { id: 'Overview', action: 'account-tab', label: 'Overview', subtitle: 'Summary & quick links', icon: 'grid', active: state.accountTab === 'Overview' },
+        { id: 'Personal information', action: 'account-tab', label: 'Personal information', subtitle: 'Profile, contact & privacy', icon: 'user', active: state.accountTab === 'Personal information' },
+        { id: 'Saved addresses', action: 'account-tab', label: 'Saved addresses', subtitle: 'Delivery & visit pins', icon: 'pin', badge: state.addresses.length, active: state.accountTab === 'Saved addresses' }
+      ]
+    },
+    {
+      title: 'Activity',
+      items: [
+        { id: 'My bookings', action: 'account-tab', label: 'My bookings', subtitle: 'At-home & salon visits', icon: 'calendar', badge: state.bookings.length, active: state.accountTab === 'My bookings' },
+        { id: 'My orders', action: 'account-tab', label: 'My orders', subtitle: 'Beauty store orders', icon: 'bag', badge: state.orders.length, active: state.accountTab === 'My orders' },
+        { id: 'Wishlist', action: 'account-tab', label: 'Wishlist', subtitle: 'Saved favourites', icon: 'heart', badge: state.wishlist.length, active: state.accountTab === 'Wishlist' },
+        { id: 'Notifications', action: 'account-tab', label: 'Notifications', subtitle: 'Alerts & updates', icon: 'bell', badge: unreadCount, badgeTone: 'danger', active: state.accountTab === 'Notifications' }
+      ]
+    },
+    {
+      title: 'Rewards & Help',
+      items: [
+        { id: 'Coupons & rewards', action: 'account-tab', label: 'Coupons & rewards', subtitle: 'Wallet credits & codes', icon: 'spark', active: state.accountTab === 'Coupons & rewards' },
+        { id: 'Payment methods', action: 'account-tab', label: 'Payment methods', subtitle: 'UPI, cards & cash', icon: 'shield', active: state.accountTab === 'Payment methods' },
+        { id: 'Reviews', action: 'account-tab', label: 'Reviews', subtitle: 'Ratings you shared', icon: 'star', active: state.accountTab === 'Reviews' },
+        { id: 'Customer support', action: 'account-tab', label: 'Customer support', subtitle: 'Help desk & tickets', icon: 'whatsapp', active: state.accountTab === 'Customer support' }
+      ]
+    }
+  ];
   let content = '';
-  if(state.accountTab==='Overview') content='<div class="account-welcome"><p class="eyebrow">GOOD TO SEE YOU</p><h2>Hello, '+esc(state.user.name.split(' ')[0])+'.</h2><p>Every side of beauty, together in one place.</p></div>'+(state.user?.role==='admin'?'<div class="account-block" style="border:1px solid var(--champagne);background:rgba(197,167,125,0.06);margin-bottom:20px"><h3>Platform Administrator</h3><p>You have full governance authority across partner onboarding, users, bookings, orders, and economics.</p>'+button('Admin Command Centre '+icon('arrow',16),'admin','btn-primary')+'</div>':'')+'<div class="account-quick"><button data-action="account-tab" data-id="My bookings">'+icon('calendar',23)+'<strong>'+state.bookings.length+(state.bookings.length===1?' booking':' bookings')+'</strong><span>Appointments and home services</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="My orders">'+icon('bag',23)+'<strong>'+state.orders.length+(state.orders.length===1?' order':' orders')+'</strong><span>Your beauty store purchases</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="Wishlist">'+icon('heart',23)+'<strong>'+state.wishlist.length+' saved</strong><span>Things you love</span>'+icon('arrow',17)+'</button></div><div class="account-block"><h3>Your details</h3><p>'+esc(state.user.email)+' · '+esc(state.user.phone)+'</p><button data-action="account-tab" data-id="Personal information">Edit information '+icon('arrow',15)+'</button></div>';
+  if(state.accountTab==='Overview') content='<div class="account-welcome"><p class="eyebrow">GOOD TO SEE YOU</p><h2>Hello, '+esc(state.user.name.split(' ')[0])+'.</h2><p>Every side of beauty, together in one place.</p></div>'+((isAdmin||isPartner)?'<div class="account-workspace-grid">'+(isAdmin?'<div class="account-block" style="border:1px solid var(--champagne);background:rgba(197,167,125,0.08);margin-bottom:0"><h3>Admin Command Centre</h3><p>Full governance over partners, users, bookings, orders, payouts &amp; CMS.</p>'+button('Open Command Centre '+icon('arrow',16),'admin','btn-primary')+'</div>':'')+'<div class="account-block" style="border:1px solid var(--border);margin-bottom:0"><h3>'+(isPartner?'Partner Studio':'Become a Partner')+'</h3><p>Manage services, products, appointments, stock, returns &amp; earnings.</p>'+button('Open Partner Studio '+icon('arrow',16),'partners','btn-outline')+'</div></div>':'')+'<div class="account-quick"><button data-action="account-tab" data-id="My bookings">'+icon('calendar',23)+'<strong>'+state.bookings.length+(state.bookings.length===1?' booking':' bookings')+'</strong><span>Appointments and home services</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="My orders">'+icon('bag',23)+'<strong>'+state.orders.length+(state.orders.length===1?' order':' orders')+'</strong><span>Your beauty store purchases</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="Wishlist">'+icon('heart',23)+'<strong>'+state.wishlist.length+' saved</strong><span>Things you love</span>'+icon('arrow',17)+'</button></div><div class="account-block"><h3>Your details</h3><p>'+esc(state.user.email)+' · '+esc(state.user.phone)+'</p><button data-action="account-tab" data-id="Personal information">Edit information '+icon('arrow',15)+'</button></div>';
   else if(state.accountTab==='Personal information') content='<div class="account-block"><h2>Personal information</h2><p>Keep your contact details current for bookings and orders.</p><form id="profile-form" class="form-grid"><label>Full name<input name="name" required value="'+esc(state.user.name)+'"></label><label>Email address<input name="email" type="email" required value="'+esc(state.user.email)+'"></label><label>Phone number<input name="phone" required value="'+esc(state.user.phone)+'"></label><button class="btn btn-primary" type="submit">Save changes</button></form>'+(state.user?.role!=='admin'?'<div class="account-danger-card"><h3>Delete Account</h3><p>Permanently deactivate and anonymize your account. Your audit record is retained for compliance.</p><form id="delete-my-account-form" class="form-grid" style="margin-top:10px"><label>Type <strong>DELETE</strong> to confirm<input name="confirmation" required placeholder="DELETE" autocomplete="off"></label><label>Reason (optional)<input name="reason" placeholder="Why are you leaving?"></label><button class="btn btn-danger btn-sm" type="submit">Permanently Delete Account</button></form></div>':'')+'</div>';
   else if(state.accountTab==='Saved addresses') content='<div class="account-block"><div class="account-heading"><h2>Saved addresses</h2>'+button('Add address '+icon('plus',17),'address-add','btn-outline')+'</div>'+state.addresses.map((a,i)=>'<div class="address-card"><div>'+icon('pin',20)+'<span><strong>'+esc(a.label)+'</strong><small>'+esc(a.text)+'</small></span></div><button data-action="address-delete" data-id="'+i+'">Remove</button></div>').join('')+'</div>';
   else if(state.accountTab==='My bookings') content='<div class="account-block"><h2>My bookings</h2><p>Home services and salon appointments, together.</p>'+(state.bookings.length?state.bookings.map(b=>{
@@ -3085,7 +3189,43 @@ function account(){
     '<div class="coupon-card"><p class="eyebrow">WELCOME GIFT</p><h3>Take 10% off your first beauty store order.</h3><p>Use code <strong>GLAM10</strong> at checkout. Maximum discount ₹300.</p></div></div>';
   else if(state.accountTab==='Reviews') content='<div class="account-block"><div class="account-heading"><h2>My reviews</h2>'+button('Write a review '+icon('plus',17),'review-add','btn-outline')+'</div><p>Your reviews of services, salons, and products.</p>'+(state.reviews.length?state.reviews.map(r=>'<div class="history-card"><div class="history-icon">'+icon('star',22)+'</div><div><span class="eyebrow">'+r.rating+' ★ · '+esc(r.item_type).toUpperCase()+'</span><h3>'+esc(r.comment)+'</h3><p>Reviewed on '+formatDate(r.created_at)+'</p></div></div>').join(''):empty('star','No reviews yet','Share your experience on services you have booked or beauty products you have received.'))+'</div>';
   else content='<div class="account-block"><h2>Customer support</h2><p>We are here to make every experience feel effortless.</p>' + renderSupportChannelsHtml() + '</div>';
-  return '<main class="account-page"><div class="account-title"><p class="eyebrow">YOUR GLAMGO ACCOUNT</p><h1>One account. <em>Every side of beauty.</em></h1></div><div class="account-layout"><aside class="account-sidebar"><div class="account-person"><span>'+(state.user?.name ? state.user.name.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase() : 'AM')+'</span><div><strong>'+esc(state.user.name)+'</strong><small>'+esc(state.user.email)+'</small></div></div>'+tabs.map(t=>'<button class="'+(state.accountTab===t?'active':'')+'" data-action="account-tab" data-id="'+t+'">'+t+icon('arrow',15)+'</button>').join('')+'<button class="logout" data-action="logout">'+icon('logout',17)+' Log out</button></aside><div class="account-content">'+content+'</div></div></main>';
+  const accountFooter =
+    (isAdmin ? '<button type="button" class="dash-sb-foot-btn gold" data-action="admin">' + icon('shield', 15) + '<span>Admin Command Centre</span></button>' : '') +
+    '<button type="button" class="dash-sb-foot-btn" data-action="partners">' + icon('spark', 15) + '<span>' + (isPartner ? 'Partner Studio' : 'Become a Partner') + '</span></button>' +
+    '<button type="button" class="dash-sb-foot-btn" data-action="landing">' + icon('arrow', 15) + '<span>Back to Store</span></button>' +
+    '<button type="button" class="dash-sb-foot-btn danger" data-action="logout">' + icon('logout', 15) + '<span>Log out</span></button>';
+  const curMeta = tabMeta[state.accountTab] || { icon: 'grid', sub: 'Your GlamGo account' };
+  const quickAccTabs = ['Overview', 'My bookings', 'My orders', 'Wishlist', 'Notifications'];
+  const quickStrip = '<div class="dash-quick-strip" aria-label="Quick account sections">' +
+    quickAccTabs.map(t => '<button type="button" class="dash-quick-pill' + (state.accountTab === t ? ' active' : '') + '" data-action="account-tab" data-id="' + esc(t) + '">' + esc(t === 'My bookings' ? 'Bookings' : t === 'My orders' ? 'Orders' : t) + (t === 'Notifications' && unreadCount > 0 ? '<b>' + unreadCount + '</b>' : '') + '</button>').join('') +
+    '<button type="button" class="dash-quick-pill menu" data-action="dash-drawer-open">' + icon('menu', 14) + 'All Sections</button>' +
+    '</div>';
+  return '<div class="account-shell dash-shell-v2' + (state.dashDrawerOpen ? ' is-drawer-open' : '') + '">' +
+    renderDashSidebar({
+      ariaLabel: 'Account navigation',
+      brandTitle: 'My Account',
+      brandSubtitle: 'GLAMGO MEMBER',
+      userName: state.user?.name || 'Member',
+      userEmail: state.user?.email || '',
+      userRoleBadge: String(state.user?.role || 'customer').replace('_', ' '),
+      filterPlaceholder: 'Find account section...',
+      groups: accountGroups,
+      footerHtml: accountFooter
+    }) +
+    '<main class="dash-main-v2">' +
+      '<header class="dash-topbar-v2">' +
+        '<div class="dash-topbar-left">' +
+          '<button type="button" id="dash-drawer-trigger" class="dash-menu-trigger" data-action="dash-drawer-open" aria-label="Open account menu" aria-expanded="' + Boolean(state.dashDrawerOpen) + '" aria-controls="dash-sidebar-drawer">' + icon('menu', 17) + '<span>Menu</span>' + (unreadCount > 0 ? '<span class="dot" aria-hidden="true"></span>' : '') + '</button>' +
+          '<div class="dash-topbar-title"><span>GLAMGO / ACCOUNT</span><strong>' + esc(state.accountTab) + '</strong><small>' + esc(curMeta.sub) + '</small></div>' +
+        '</div>' +
+        '<div class="dash-topbar-actions">' +
+          '<button type="button" class="dash-top-btn" data-action="landing">' + icon('home', 15) + '<span class="dash-top-btn-lbl">Store</span></button>' +
+        '</div>' +
+      '</header>' +
+      quickStrip +
+      '<div class="account-main-inner"><div class="account-content">' + content + '</div></div>' +
+    '</main>' +
+  '</div>';
 }
 
 function cartPage(){
@@ -3850,12 +3990,112 @@ function partnerPage(){
   }
 
   const applicant = state.user?.role === 'customer';
+  const isAdminUser = state.user?.role === 'admin';
   const navTabs = applicant ? ['Registration'] : tabs;
-  return '<div class="partner-page dash-shell"><aside class="partner-sidebar dash-sidebar"><div class="dash-brand"><button class="wordmark" data-action="public-home"><img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img"></button><small>PARTNER WORKSPACE</small></div><div class="dash-role"><span>YOUR WORKSPACE</span><strong>'+esc(role)+'</strong></div><label class="dash-mobile-nav">Workspace section<select id="partner-mobile-nav">'+navTabs.map(t=>'<option value="'+esc(t)+'" '+(t===tab?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label><nav aria-label="Partner navigation">'+navTabs.map(t => '<button class="'+(t===tab?'active':'')+'" '+(t===tab?'aria-current="page"':'')+' data-action="partner-tab" data-id="'+esc(t)+'"><span>'+esc(t)+'</span><span aria-hidden="true">→</span></button>').join('')+'</nav><button class="dash-exit" data-action="public-home">← Back to GlamGo</button></aside>'+
-    '<main class="partner-main dash-main"><header class="dash-topbar"><div><span>GLAMGO / '+esc(role.toUpperCase())+'</span><strong>'+esc(tab)+'</strong></div><button class="dash-account" data-action="account">'+icon('user',17)+' <span>'+esc(state.user?.name || 'My account')+'</span></button></header>'+
-    '<div class="dash-content">'+(applicant ? '<div class="role-picker" aria-label="Choose partner type">'+roles.map(r => '<button class="'+(r===role?'active':'')+'" data-action="partner-role" data-id="'+r+'">'+r+'</button>').join('')+'</div>' : '')+
-    '<div class="dashboard-heading"><div><p class="eyebrow">'+esc(role.toUpperCase())+' DASHBOARD</p><h2>'+esc(tab)+'.</h2></div></div>'+
-    (state.partnerDataError ? '<div class="dash-alert" role="status">'+esc(state.partnerDataError)+' <button data-action="partner-refresh">Retry</button></div>' : '')+body+'</div></main></div>';
+  const pSectionInfo = {
+    'Overview': { icon: 'grid', sub: 'Key numbers & today\'s tasks', group: 'Workspace' },
+    'Registration': { icon: 'shield', sub: 'Apply & upload KYC documents', group: 'Workspace' },
+    'Identity verification': { icon: 'shield', sub: 'Verification & approval status', group: 'Workspace' },
+    'Profile management': { icon: 'user', sub: 'Photo, bio & service areas', group: 'Workspace' },
+    'Salon profile': { icon: 'salon', sub: 'Salon details, photos & hours', group: 'Workspace' },
+    'Branches': { icon: 'pin', sub: 'Manage studio locations', group: 'Catalog & Schedule' },
+    'Services & pricing': { icon: 'spark', sub: 'Manage service menu & rates', group: 'Catalog & Schedule' },
+    'Service catalogue': { icon: 'spark', sub: 'Salon treatments & pricing', group: 'Catalog & Schedule' },
+    'Staff management': { icon: 'user', sub: 'Stylists, photos & roles', group: 'Catalog & Schedule' },
+    'Availability calendar': { icon: 'calendar', sub: 'Working days & time slots', group: 'Catalog & Schedule' },
+    'Availability': { icon: 'calendar', sub: 'Open days & booking hours', group: 'Catalog & Schedule' },
+    'Booking requests': { icon: 'bell', sub: 'Pending customer requests', group: 'Customers & Orders' },
+    'Upcoming appointments': { icon: 'calendar', sub: 'Confirmed visits & arrival PIN', group: 'Customers & Orders' },
+    'Appointments': { icon: 'calendar', sub: 'Manage salon appointments', group: 'Customers & Orders' },
+    'Booking history': { icon: 'clock', sub: 'Completed & past visits', group: 'Customers & Orders' },
+    'Marketplace listings': { icon: 'grid', sub: 'Listed catalog & pricing', group: 'Catalog & Schedule' },
+    'Products': { icon: 'bag', sub: 'Create & edit your products', group: 'Catalog & Schedule' },
+    'Inventory & stock': { icon: 'truck', sub: 'Stock levels & variants', group: 'Catalog & Schedule' },
+    'Orders & fulfillment': { icon: 'bag', sub: 'Pack, ship & tracking AWB', group: 'Customers & Orders' },
+    'Returns & refunds': { icon: 'shield', sub: 'Approve or inspect returns', group: 'Customers & Orders' },
+    'Earnings': { icon: 'spark', sub: 'Payouts & net statements', group: 'Money & Settings' },
+    'Revenue analytics': { icon: 'spark', sub: 'Sales & net statements', group: 'Money & Settings' },
+    'Escrow & settlement': { icon: 'shield', sub: 'Matured balance & payouts', group: 'Money & Settings' },
+    'Customer reviews': { icon: 'star', sub: 'Customer feedback & ratings', group: 'Customers & Orders' }
+  };
+  const upcomingBCount = (bookings || []).filter(b => b.status === 'confirmed').length;
+  const openOrdersCount = (state.partnerSellerSuborders || []).filter(o => ['placed', 'packed'].includes(String(o.status || '').toLowerCase())).length;
+  const openReturnsCount = (state.partnerSellerReturns || []).filter(r => String(r.status || '').toLowerCase().includes('requested') || String(r.status || '').toLowerCase() === 'pending').length;
+  const badgeForTab = (t) => {
+    if (t === 'Upcoming appointments' || t === 'Appointments') return upcomingBCount;
+    if (t === 'Orders & fulfillment') return openOrdersCount;
+    if (t === 'Returns & refunds') return openReturnsCount;
+    if (t === 'Products') return (state.partnerSellerProducts || []).length;
+    return 0;
+  };
+  const groupOrder = ['Workspace', 'Catalog & Schedule', 'Customers & Orders', 'Money & Settings'];
+  const groupedPartner = {};
+  navTabs.forEach(t => {
+    const info = pSectionInfo[t] || { icon: 'grid', sub: 'Manage section', group: 'Workspace' };
+    if (!groupedPartner[info.group]) groupedPartner[info.group] = [];
+    groupedPartner[info.group].push({
+      id: t,
+      action: 'partner-tab',
+      label: t,
+      subtitle: info.sub,
+      icon: info.icon,
+      badge: badgeForTab(t),
+      badgeTone: (t === 'Orders & fulfillment' || t === 'Returns & refunds') ? 'danger' : 'accent',
+      active: t === tab
+    });
+  });
+  const partnerGroups = groupOrder.filter(g => groupedPartner[g]?.length).map(g => ({ title: g, items: groupedPartner[g] }));
+  const roleSwitcherHtml = (isAdminUser || applicant)
+    ? '<div class="dash-sb-roleswitch" role="tablist" aria-label="Switch partner workspace">' +
+        roles.map(r => '<button type="button" class="' + (r === role ? 'active' : '') + '" data-action="partner-role" data-id="' + esc(r) + '">' + esc(r === 'Product Seller' ? 'Seller' : r === 'Professional' ? 'Specialist' : 'Salon') + '</button>').join('') +
+      '</div>'
+    : '';
+  const partnerFooter =
+    (isAdminUser ? '<button type="button" class="dash-sb-foot-btn gold" data-action="admin">' + icon('shield', 15) + '<span>Admin Command Centre</span></button>' : '') +
+    '<button type="button" class="dash-sb-foot-btn" data-action="account">' + icon('user', 15) + '<span>My Account</span></button>' +
+    '<button type="button" class="dash-sb-foot-btn" data-action="public-home">' + icon('arrow', 15) + '<span>Back to GlamGo</span></button>';
+  const curPInfo = pSectionInfo[tab] || { icon: 'grid', sub: 'Partner workspace' };
+  const partnerQuickTabs = navTabs.slice(0, 4);
+  const partnerQuickStrip = navTabs.length > 1
+    ? '<div class="dash-quick-strip" aria-label="Quick workspace sections">' +
+        partnerQuickTabs.map(t => '<button type="button" class="dash-quick-pill' + (t === tab ? ' active' : '') + '" data-action="partner-tab" data-id="' + esc(t) + '">' + esc(t.replace('Orders & fulfillment', 'Orders').replace('Inventory & stock', 'Stock').replace('Upcoming appointments', 'Upcoming').replace('Services & pricing', 'Services').replace('Salon profile', 'Profile')) + (badgeForTab(t) > 0 ? '<b>' + badgeForTab(t) + '</b>' : '') + '</button>').join('') +
+        '<button type="button" class="dash-quick-pill menu" data-action="dash-drawer-open">' + icon('menu', 14) + 'All ' + navTabs.length + '</button>' +
+      '</div>'
+    : '';
+  const attentionP = openOrdersCount + openReturnsCount;
+
+  return '<div class="partner-page dash-shell dash-shell-v2' + (state.dashDrawerOpen ? ' is-drawer-open' : '') + '">' +
+    renderDashSidebar({
+      ariaLabel: 'Partner workspace navigation',
+      brandTitle: role + ' Studio',
+      brandSubtitle: 'PARTNER WORKSPACE',
+      userName: state.user?.name || 'Partner',
+      userEmail: state.user?.email || '',
+      userRoleBadge: role === 'Product Seller' ? 'SELLER' : role === 'Salon Owner' ? 'SALON' : 'PRO',
+      filterPlaceholder: 'Find studio section...',
+      roleSwitcherHtml,
+      groups: partnerGroups,
+      footerHtml: partnerFooter
+    }) +
+    '<main class="partner-main dash-main-v2">' +
+      '<header class="dash-topbar-v2">' +
+        '<div class="dash-topbar-left">' +
+          '<button type="button" id="dash-drawer-trigger" class="dash-menu-trigger" data-action="dash-drawer-open" aria-label="Open partner menu" aria-expanded="' + Boolean(state.dashDrawerOpen) + '" aria-controls="dash-sidebar-drawer">' + icon('menu', 17) + '<span>Menu</span>' + (attentionP > 0 ? '<span class="dot" aria-hidden="true"></span>' : '') + '</button>' +
+          '<div class="dash-topbar-title"><span>GLAMGO / ' + esc(role.toUpperCase()) + '</span><strong>' + esc(tab) + '</strong><small>' + esc(curPInfo.sub) + '</small></div>' +
+        '</div>' +
+        '<div class="dash-topbar-actions">' +
+          '<button type="button" class="dash-top-btn" data-action="partner-refresh">' + icon('clock', 15) + '<span class="dash-top-btn-lbl">Refresh</span></button>' +
+          '<button type="button" class="dash-account" data-action="account">' + icon('user', 16) + '<span>' + esc(state.user?.name || 'Account') + '</span></button>' +
+        '</div>' +
+      '</header>' +
+      partnerQuickStrip +
+      '<div class="dash-content">' +
+        (applicant ? '<div class="role-picker" aria-label="Choose partner type">' + roles.map(r => '<button class="' + (r === role ? 'active' : '') + '" data-action="partner-role" data-id="' + r + '">' + r + '</button>').join('') + '</div>' : '') +
+        (state.partnerDataError ? '<div class="dash-alert" role="status">' + esc(state.partnerDataError) + ' <button data-action="partner-refresh">Retry</button></div>' : '') +
+        body +
+      '</div>' +
+    '</main>' +
+  '</div>';
 }
 
 let adminLoadSequence = 0;
@@ -3945,64 +4185,63 @@ function adminPage(){
   const pendingCount = (state.adminDrafts || []).filter(d => d.status === 'PENDING').length;
   const errCount = Number(state.adminTelemetry?.error_count || 0);
   const openInqCount = Number(state.adminInquiries?.counts?.open || 0);
-  const navBtn = (id, ic, label, badgeHtml = '') =>
-    '<button class="admin-nav-item '+(tab===id?'active':'')+'" data-action="admin-tab" data-id="'+id+'">' +
-      icon(ic, 16) + '<span>'+label+'</span>' + badgeHtml +
-    '</button>';
+  const pendingPayoutCount = Number(state.adminPayouts?.summary?.pending_count || 0);
+  const attentionTotal = pendingCount + errCount + openInqCount;
 
-  const mobileOpts = [
-    ['overview','Overview'],
-    ['analytics','Analytics'],
-    ['diagnostics','Diagnostics'+(errCount>0?' ('+errCount+')':'')],
-    ['broadcast','Broadcast Studio'],
-    ['moderation','Partner applications'+(pendingCount>0?' ('+pendingCount+')':'')],
-    ['catalog','Catalog moderation'],
-    ['coupons','Coupons'],
-    ['payouts','Payouts & Escrow'],
-    ['users','Users & Deleted Audit'],
-    ['bookings','Bookings'],
-    ['orders','Orders'],
-    ['support','Support Inbox'+(openInqCount>0?' ('+openInqCount+')':'')],
-    ['cms','Site CMS'],
-    ['audit-logs','Audit log'],
-    ['rights','Rights & Guardrails']
+  const adminGroups = [
+    {
+      title: 'Command',
+      items: [
+        { id: 'overview', action: 'admin-tab', label: 'Overview', subtitle: 'Marketplace pulse & KPIs', icon: 'grid', active: tab === 'overview' },
+        { id: 'analytics', action: 'admin-tab', label: 'Analytics', subtitle: 'Growth trends & funnels', icon: 'spark', active: tab === 'analytics' },
+        { id: 'diagnostics', action: 'admin-tab', label: 'Diagnostics', subtitle: 'Errors & system health', icon: 'shield', badge: errCount, badgeTone: 'danger', active: tab === 'diagnostics' },
+        { id: 'broadcast', action: 'admin-tab', label: 'Broadcast Studio', subtitle: 'Push, in-app & email alerts', icon: 'bell', active: tab === 'broadcast' }
+      ]
+    },
+    {
+      title: 'Moderation & Growth',
+      items: [
+        { id: 'moderation', action: 'admin-tab', label: 'Applications', subtitle: 'Approve partners & KYC', icon: 'shield', badge: pendingCount, badgeTone: 'danger', active: tab === 'moderation' },
+        { id: 'catalog', action: 'admin-tab', label: 'Catalog', subtitle: 'Services, salons & products', icon: 'truck', active: tab === 'catalog' },
+        { id: 'coupons', action: 'admin-tab', label: 'Coupons', subtitle: 'Promo codes & discounts', icon: 'spark', active: tab === 'coupons' },
+        { id: 'payouts', action: 'admin-tab', label: 'Payouts & Escrow', subtitle: 'Partner settlements', icon: 'calendar', badge: pendingPayoutCount, active: tab === 'payouts' }
+      ]
+    },
+    {
+      title: 'Operations',
+      items: [
+        { id: 'users', action: 'admin-tab', label: 'Users & Audit', subtitle: 'Accounts, roles & deleted log', icon: 'user', active: tab === 'users' },
+        { id: 'bookings', action: 'admin-tab', label: 'Bookings', subtitle: 'At-home & salon visits', icon: 'calendar', active: tab === 'bookings' },
+        { id: 'orders', action: 'admin-tab', label: 'Orders', subtitle: 'Store orders & refunds', icon: 'bag', active: tab === 'orders' },
+        { id: 'support', action: 'admin-tab', label: 'Support Inbox', subtitle: 'Customer tickets & replies', icon: 'whatsapp', badge: openInqCount, badgeTone: 'danger', active: tab === 'support' }
+      ]
+    },
+    {
+      title: 'Governance',
+      items: [
+        { id: 'cms', action: 'admin-tab', label: 'Site CMS', subtitle: 'Hero copy & live banner', icon: 'grid', active: tab === 'cms' },
+        { id: 'audit-logs', action: 'admin-tab', label: 'Audit log', subtitle: 'Immutable admin trail', icon: 'clock', active: tab === 'audit-logs' },
+        { id: 'rights', action: 'admin-tab', label: 'Rights & Guardrails', subtitle: 'Role permissions matrix', icon: 'shield', active: tab === 'rights' }
+      ]
+    }
   ];
 
-  const sidebar = '<aside class="admin-sidebar">' +
-    '<div class="admin-sidebar-brand">' +
-      '<a class="wordmark light" href="#" data-action="landing" style="text-decoration:none"><img src="./assets/glamgo-logo-light.png" alt="GLAMGO" class="brand-logo-img"></a>' +
-      '<h3>Command Centre</h3>' +
-      '<span>PLATFORM GOVERNANCE</span>' +
-    '</div>' +
-    '<label class="dash-mobile-nav">Admin section<select id="admin-mobile-nav">'+mobileOpts.map(([value,label])=>'<option value="'+value+'" '+(tab===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>' +
-    '<div class="admin-nav-group">Command</div>' +
-    navBtn('overview', 'grid', 'Overview') +
-    navBtn('analytics', 'spark', 'Analytics') +
-    navBtn('diagnostics', 'shield', 'Diagnostics', errCount > 0 ? '<span class="admin-nav-badge">'+errCount+'</span>' : '') +
-    navBtn('broadcast', 'bell', 'Broadcast Studio') +
-    '<div class="admin-nav-group">Moderation &amp; Growth</div>' +
-    navBtn('moderation', 'shield', 'Applications', pendingCount > 0 ? '<span class="admin-nav-badge">'+pendingCount+'</span>' : '') +
-    navBtn('catalog', 'truck', 'Catalog') +
-    navBtn('coupons', 'spark', 'Coupons') +
-    navBtn('payouts', 'calendar', 'Payouts &amp; Escrow') +
-    '<div class="admin-nav-group">Operations</div>' +
-    navBtn('users', 'user', 'Users &amp; Audit') +
-    navBtn('bookings', 'calendar', 'Bookings') +
-    navBtn('orders', 'bag', 'Orders') +
-    navBtn('support', 'bell', 'Support Inbox', openInqCount > 0 ? '<span class="admin-nav-badge">'+openInqCount+'</span>' : '') +
-    '<div class="admin-nav-group">Governance</div>' +
-    navBtn('cms', 'grid', 'Site CMS') +
-    navBtn('audit-logs', 'clock', 'Audit log') +
-    navBtn('rights', 'shield', 'Rights &amp; Guardrails') +
-    '<div style="margin-top:auto;padding-top:20px;border-top:1px solid rgba(255,255,255,0.1)">' +
-      '<button class="admin-nav-item" data-action="partners">' +
-        icon('spark', 16) + '<span>Salon &amp; Partner Portal</span>' +
-      '</button>' +
-      '<button class="admin-nav-item" data-action="landing">' +
-        icon('arrow', 16) + '<span>Exit to Store</span>' +
-      '</button>' +
-    '</div>' +
-  '</aside>';
+  const adminFooter =
+    '<button type="button" class="dash-sb-foot-btn gold" data-action="partners">' + icon('spark', 15) + '<span>Partner Studio</span></button>' +
+    '<button type="button" class="dash-sb-foot-btn" data-action="account">' + icon('user', 15) + '<span>My Account</span></button>' +
+    '<button type="button" class="dash-sb-foot-btn" data-action="landing">' + icon('arrow', 15) + '<span>Exit to Store</span></button>';
+
+  const sidebar = renderDashSidebar({
+    ariaLabel: 'Admin command navigation',
+    brandTitle: 'Command Centre',
+    brandSubtitle: 'PLATFORM GOVERNANCE',
+    userName: state.user?.name || 'Admin',
+    userEmail: state.user?.email || '',
+    userRoleBadge: 'ADMIN',
+    filterPlaceholder: 'Find admin tool...',
+    groups: adminGroups,
+    footerHtml: adminFooter
+  });
 
   let mainContent = '';
 
@@ -4411,17 +4650,48 @@ function adminPage(){
     rights: 'Rights & guardrails'
   };
 
-  return '<div class="admin-shell">' +
+  const pageSubtitles = {
+    overview: 'Live marketplace pulse, KPIs, and pending approvals.',
+    analytics: 'Growth trends, user signups, and conversion funnels.',
+    moderation: 'Review partner applications, KYC docs, and approvals.',
+    users: 'Manage customer/partner roles, status, and deleted accounts.',
+    bookings: 'Monitor at-home services and salon appointments.',
+    orders: 'Track beauty store orders, shipping, and refunds.',
+    catalog: 'Moderate services, salons, products, and specialists.',
+    coupons: 'Create and manage promotional discount codes.',
+    payouts: 'Mature escrow balances and record partner payouts.',
+    broadcast: 'Compose and send push, in-app, and email announcements.',
+    support: 'Reply to and resolve customer support tickets.',
+    cms: 'Control live site announcements and hero copy.',
+    diagnostics: 'Track runtime errors, telemetry, and server health.',
+    'audit-logs': 'Immutable record of every administrative action.',
+    rights: 'Role permissions and platform governance guardrails.'
+  };
+  const adminQuickStrip = '<div class="dash-quick-strip" aria-label="Quick admin sections">' +
+    [['overview','Overview',0],['moderation','Apps',pendingCount],['users','Users',0],['bookings','Bookings',0],['support','Support',openInqCount]].map(([id,lbl,cnt]) =>
+      '<button type="button" class="dash-quick-pill' + (tab === id ? ' active' : '') + '" data-action="admin-tab" data-id="' + id + '">' + lbl + (cnt > 0 ? '<b>' + cnt + '</b>' : '') + '</button>'
+    ).join('') +
+    '<button type="button" class="dash-quick-pill menu" data-action="dash-drawer-open">' + icon('menu', 14) + 'All 15</button>' +
+    '</div>';
+
+  return '<div class="admin-shell dash-shell-v2' + (state.dashDrawerOpen ? ' is-drawer-open' : '') + '">' +
     sidebar +
-    '<main class="admin-main">' +
-      '<div class="admin-header">' +
-        '<div>' +
-          '<p class="dash-kicker">GLAMGO / ADMIN</p><h1>'+esc(pageTitles[tab] || 'Marketplace')+'.</h1>' +
-          '<p>Manage the marketplace cleanly with built-in governance guardrails.</p>' +
+    '<main class="admin-main dash-main-v2">' +
+      '<header class="dash-topbar-v2">' +
+        '<div class="dash-topbar-left">' +
+          '<button type="button" id="dash-drawer-trigger" class="dash-menu-trigger" data-action="dash-drawer-open" aria-label="Open admin menu" aria-expanded="' + Boolean(state.dashDrawerOpen) + '" aria-controls="dash-sidebar-drawer">' + icon('menu', 17) + '<span>Menu</span>' + (attentionTotal > 0 ? '<span class="dot" aria-hidden="true"></span>' : '') + '</button>' +
+          '<div class="dash-topbar-title"><span>GLAMGO / ADMIN</span><strong>' + esc(pageTitles[tab] || 'Marketplace') + '</strong><small>' + esc(pageSubtitles[tab] || 'Manage the marketplace cleanly with built-in governance guardrails.') + '</small></div>' +
         '</div>' +
-        '<div class="dash-account">'+icon('user',17)+' <span>'+esc(state.user.name)+'</span></div>' +
+        '<div class="dash-topbar-actions">' +
+          '<button type="button" class="dash-top-btn" data-action="admin-refresh">' + icon('clock', 15) + '<span class="dash-top-btn-lbl">Refresh</span></button>' +
+          '<button type="button" class="dash-account" data-action="account">' + icon('user', 16) + '<span>' + esc(state.user.name) + '</span></button>' +
+        '</div>' +
+      '</header>' +
+      adminQuickStrip +
+      '<div class="admin-main-inner">' +
+        (state.adminDataError ? '<div class="dash-alert" role="status">' + esc(state.adminDataError) + ' <button data-action="admin-refresh">Retry</button></div>' : '') +
+        mainContent +
       '</div>' +
-      (state.adminDataError ? '<div class="dash-alert" role="status">'+esc(state.adminDataError)+' <button data-action="admin-refresh">Retry</button></div>' : '') + mainContent +
     '</main>' +
   '</div>';
 }
@@ -5310,11 +5580,10 @@ function render(){
     return;
   }
   if(state.view === 'partner'){
-    const partnerMobileWrap = '<div class="st-shell">' +
-      '<header class="st-subhead"><div class="st-subhead-left"><button type="button" class="st-back-circle" data-action="stitch-tab" data-id="profile">←</button><h1>Partner Portal</h1></div><span class="st-sage-pill">' + esc(state.partnerRole || 'Partner') + '</span></header>' +
+    const partnerMobileWrap = '<div class="st-shell st-shell-dash">' +
       partnerPage() + '</div>' + renderStitchBottomNav({ state, cartCount: countCart(), icon });
     app.innerHTML = offlineBannerHtml() + (stitchMobile ? partnerMobileWrap : partnerPage()) + modal();
-    setBodyScrollLock(Boolean(state.modal));
+    setBodyScrollLock(Boolean(state.modal || state.dashDrawerOpen));
     return;
   }
   if(state.view === 'admin'){
@@ -5322,11 +5591,10 @@ function render(){
       toast('Unauthorized access. Administrator privileges required.');
       state.view = 'landing';
     } else {
-      const adminMobileWrap = '<div class="st-shell">' +
-        '<header class="st-subhead"><div class="st-subhead-left"><button type="button" class="st-back-circle" data-action="stitch-tab" data-id="profile">←</button><h1>Operations &amp; Moderation</h1></div><span class="st-sage-pill">Admin</span></header>' +
+      const adminMobileWrap = '<div class="st-shell st-shell-dash">' +
         adminPage() + '</div>' + renderStitchBottomNav({ state, cartCount: countCart(), icon });
       app.innerHTML = offlineBannerHtml() + (stitchMobile ? adminMobileWrap : adminPage()) + modal();
-      setBodyScrollLock(Boolean(state.modal));
+      setBodyScrollLock(Boolean(state.modal || state.dashDrawerOpen));
       return;
     }
   }
@@ -5453,14 +5721,14 @@ function render(){
       } else if (state.accountTab === 'Coupons & rewards') {
         stitchContent = subHeader('Wallet & Rewards') + renderStitchWalletRewards({ state, money, icon, esc });
       } else {
-        stitchContent = subHeader(state.accountTab) + account();
+        stitchContent = account();
       }
     } else {
       stitchContent = renderStitchTopBar({ state, userCity, cartCount, isShopTab: false, icon, esc }) + renderStitchMobileLanding();
     }
 
     app.innerHTML = offlineBannerHtml() + demoNoticeHtml + '<div class="st-shell">' + stitchContent + '</div>' + (showBottomNav ? renderStitchBottomNav({ state, cartCount, icon }) : '') + renderStitchFilterDrawer() + modal() + appModalHtml + (showConciergeDock ? floatingConciergeDock() : '') + aiChatDrawer();
-    setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal || state.aiChatOpen));
+    setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.dashDrawerOpen || state.filterDrawerOpen || state.appDownloadModal || state.aiChatOpen));
     if (state.modal === 'location') {
       void mountLocationPickerMap();
     }
@@ -5469,7 +5737,7 @@ function render(){
 
   let page = state.view==='landing' ? (activeExp==='home'?homePage():activeExp==='salon'?salonPage():shopPage()) : state.view==='service-detail'?serviceDetail():state.view==='salon-detail'?salonDetail():state.view==='product-detail'?productDetail():state.view==='account'?account():state.view==='cart'?cartPage():state.view==='checkout'?checkoutPage():state.view==='order-success'?orderSuccess():state.view==='tracking'?trackingPage():state.view==='booking-success'?bookingSuccess():state.view==='partner'?partnerPage():homePage();
   app.innerHTML = offlineBannerHtml() + appBannerHtml + demoNoticeHtml + header() + page + footer() + mobileNav() + modal() + appModalHtml + floatingConciergeDock() + aiChatDrawer();
-  setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.filterDrawerOpen || state.appDownloadModal));
+  setBodyScrollLock(Boolean(state.modal || state.mobileMenu || state.dashDrawerOpen || state.filterDrawerOpen || state.appDownloadModal));
   if(state.modal === 'location'){
     void mountLocationPickerMap();
   }
@@ -5538,8 +5806,22 @@ async function action(el){
     if(p) handleAiUserMessage(p);
     return;
   }
+  if(a==='dash-drawer-open'){
+    state.dashDrawerOpen = true;
+    render();
+    setTimeout(() => {
+      document.querySelector('#dash-sidebar-drawer .dash-drawer-close')?.focus() || document.querySelector('#dash-sidebar-drawer [data-sidebar-filter]')?.focus();
+    }, 30);
+    return;
+  }
+  if(a==='dash-drawer-close'){
+    state.dashDrawerOpen = false;
+    render();
+    document.getElementById('dash-drawer-trigger')?.focus();
+    return;
+  }
   if(a==='public-home'){
-    pendingAuthResume=null; state.publicMenu=false; state.experience='home'; state.view='landing'; state.activeNav='landing'; persist();
+    state.dashDrawerOpen=false; pendingAuthResume=null; state.publicMenu=false; state.experience='home'; state.view='landing'; state.activeNav='landing'; persist();
     if(!isNativeApp() && window.location.protocol !== 'file:') window.history.replaceState(null, '', '/');
     render(); window.scrollTo({top:0,behavior:'instant'});
   }
@@ -5567,7 +5849,7 @@ async function action(el){
   }
   else if(a==='onboarding'){ stopWaPolling(); pendingAuthResume=null; state.view='onboarding'; render(); }
   else if(a==='guest-browse'){ stopWaPolling(); pendingAuthResume=null; state.mobileMenu=false; state.menu=false; state.experience=state.experience||'home'; state.view='landing'; render(); window.scrollTo({top:0,behavior:'instant'}); }
-  else if(a==='landing'){ state.activeNav='landing'; navigate('landing'); }
+  else if(a==='landing'){ state.dashDrawerOpen=false; state.activeNav='landing'; navigate('landing'); }
   else if(a==='experience') setExperience(id);
   else if(a==='toggle-password'){
     const input = el.closest('.password-field')?.querySelector('input');
@@ -6616,7 +6898,7 @@ async function action(el){
     state.accountTab = targetTab;
     navigate('account');
   }
-  else if(a==='account-tab'){ state.accountTab=id; render(); }
+  else if(a==='account-tab'){ state.dashDrawerOpen=false; state.accountTab=id; render(); window.scrollTo({top:0,behavior:'instant'}); }
   else if(a==='booking-cancel'){
     if(!requireAuth({ view: 'account', accountTab: 'My bookings' }, 'Sign in to manage bookings')) return;
     if(confirm('Are you sure you wish to cancel this appointment?')){
@@ -6659,6 +6941,7 @@ async function action(el){
     }
   }
   else if(a==='logout'){
+    state.dashDrawerOpen = false;
     partnerLoadSequence++;
     adminLoadSequence++;
     for (const key of ['partnerDrafts','partnerProServices','partnerProBookings','partnerSalonStaff','partnerSalonBookings','partnerSellerProducts','partnerSellerOrders','partnerSellerListings','partnerSellerSuborders','partnerSellerReturns','partnerServiceCatalog','partnerProductCatalog','adminUsers','adminDrafts','adminAuditLogs','adminBookings','adminOrders','adminServices','adminProducts']) state[key] = [];
@@ -6809,6 +7092,7 @@ async function action(el){
     }
   }
   else if(a==='partners'){
+    state.dashDrawerOpen = false;
     if(!requireAuth({ view: 'partner' }, 'Sign in to access the Salon & Partner Portal')) return;
     const roleMap = { seller: 'Product Seller', salon_owner: 'Salon Owner', professional: 'Professional' };
     if (roleMap[state.user?.role]) state.partnerRole = roleMap[state.user.role];
@@ -6818,12 +7102,13 @@ async function action(el){
   }
   else if(a==='partner-role'){
     if(state.user?.role !== 'customer' && state.user?.role !== 'admin') return;
+    state.dashDrawerOpen=false;
     state.partnerRole=id;
     state.partnerTab=state.user?.role === 'customer' ? 'Registration' : 'Overview';
     render();
     loadPartnerData();
   }
-  else if(a==='partner-tab'){ state.partnerTab=id; render(); window.scrollTo({top:0,behavior:'instant'}); loadPartnerData(); }
+  else if(a==='partner-tab'){ state.dashDrawerOpen=false; state.partnerTab=id; render(); window.scrollTo({top:0,behavior:'instant'}); loadPartnerData(); }
   else if(a==='partner-refresh'){ await loadPartnerData(); }
   else if(a==='admin-refresh'){ await loadAdminData(); }
   else if(a==='partner-pro-assign-service'){
@@ -7172,6 +7457,7 @@ async function action(el){
     }
   }
   else if(a==='admin'){
+    state.dashDrawerOpen = false;
     if(state.user?.role !== 'admin'){
       toast('Unauthorized access. Administrator privileges required.');
       return;
@@ -7184,6 +7470,7 @@ async function action(el){
     loadAdminData();
   }
   else if(a==='admin-tab'){
+    state.dashDrawerOpen = false;
     state.adminTab = id;
     render();
     window.scrollTo({top:0,behavior:'instant'});
@@ -7331,7 +7618,6 @@ async function action(el){
     }
   }
   else if(a==='review-add'){ state.modal='review-add'; render(); }
-  else if(a==='partner-tab'){ state.partnerTab=id; render(); }
   else if(a==='partner-add'){ state.modal='partner-add'; render(); }
   else if(a==='availability'){
     try {
@@ -8545,6 +8831,25 @@ document.addEventListener('focusout', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.matches('[data-sidebar-filter]')) {
+    const q = e.target.value.trim().toLowerCase();
+    const sidebar = e.target.closest('#dash-sidebar-drawer');
+    if (!sidebar) return;
+    let visibleTotal = 0;
+    sidebar.querySelectorAll('.dash-nav-group-wrap').forEach(group => {
+      let visibleInGroup = 0;
+      group.querySelectorAll('.dash-nav-btn').forEach(btn => {
+        const hay = btn.dataset.navLabel || '';
+        const match = !q || hay.includes(q);
+        btn.hidden = !match;
+        if (match) { visibleInGroup++; visibleTotal++; }
+      });
+      group.hidden = visibleInGroup === 0;
+    });
+    const emptyEl = sidebar.querySelector('[data-sidebar-empty]');
+    if (emptyEl) emptyEl.hidden = visibleTotal > 0;
+    return;
+  }
   if (e.target.id === 'bc-title-input') {
     const val = e.target.value.trim() || 'Weekend Glow Offer';
     const p1 = document.getElementById('bc-prev-title');
@@ -8795,19 +9100,6 @@ document.addEventListener('change', async e => {
     }
     return;
   }
-  if(e.target.id === 'partner-mobile-nav'){
-    state.partnerTab = e.target.value;
-    render();
-    window.scrollTo({top:0,behavior:'instant'});
-    loadPartnerData();
-    return;
-  }
-  if(e.target.id === 'admin-mobile-nav'){
-    state.adminTab = e.target.value;
-    render();
-    window.scrollTo({top:0,behavior:'instant'});
-    return;
-  }
   if(e.target.id === 'checkout-address'){
     state.selectedCheckoutAddressIdx = Number(e.target.value || 0);
     invalidateCheckoutState(false);
@@ -8883,11 +9175,19 @@ window.addEventListener('hashchange', () => {
 document.addEventListener('keydown', e => {
   if(e.key === 'Tab'){
     const filterDrawer = state.filterDrawerOpen ? document.getElementById('exp-filter-drawer') : null;
+    const dashDrawer = state.dashDrawerOpen ? document.getElementById('dash-sidebar-drawer') : null;
     const mobileDrawer = state.mobileMenu ? document.getElementById('mobile-menu-drawer') : null;
     const activeModal = state.modal ? document.querySelector('.modal') : null;
     if(filterDrawer) trapFocusIn(filterDrawer, e);
+    else if(dashDrawer) trapFocusIn(dashDrawer, e);
     else if(mobileDrawer) trapFocusIn(mobileDrawer, e);
     else if(activeModal) trapFocusIn(activeModal, e);
+  }
+  if(e.key === 'Escape' && state.dashDrawerOpen){
+    state.dashDrawerOpen = false;
+    render();
+    document.getElementById('dash-drawer-trigger')?.focus();
+    return;
   }
   if(e.key === 'Escape' && state.view === 'public' && state.publicMenu){
     state.publicMenu = false;

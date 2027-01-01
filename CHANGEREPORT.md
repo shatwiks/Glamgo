@@ -4,6 +4,19 @@
 
 ---
 
+## Prompt Entry — `2027-01-02`: Unified Accessible Sidebar & Responsive Drawer Across All Dashboards (Local)
+
+**Objective & Timestamp:** Make the Admin Command Centre, Partner Studio (Specialist / Salon Owner / Product Seller), and My Account dashboard effortless and human-friendly with a proper sticky desktop sidebar, live quick-find search, grouped plain-English sections with icons & live count badges, and a smooth mobile slide-out drawer (`2027-01-02T00:42+05:30`). Kept **local** per GlamGo explicit-push policy.
+
+### Modified Files
+- `dashboards.css`: Replaced cramped mobile pill/select strips with a unified luxury dark-burgundy/gold `.dash-shell-v2` + `.dash-sidebar-v2` shell (`position: sticky; height: 100dvh` on desktop with independently scrollable grouped nav, pinned identity/search header, and pinned footer; smooth fixed slide-out drawer + blurred backdrop at `<=960px` with `z-index: 3600`), sticky `.dash-topbar-v2`, mobile `.dash-quick-strip`, and full-border active states (no side-tab accent bar).
+- `src/app.js`: Added `state.dashDrawerOpen`, reusable `renderDashSidebar(...)` helper, `dash-drawer-open`/`dash-drawer-close` handlers, DOM-only `[data-sidebar-filter]` live search listener (preserves input focus), `Escape` + `Tab` focus-trap support, body scroll lock, and upgraded **all 3 panels** (`account()`, `partnerPage()`, `adminPage()`). Added inline role switcher inside Partner Studio sidebar for Admins/applicants, removed redundant `<select>` mobile navs and double mobile Stitch headers, and removed the dead duplicate `partner-tab` handler.
+
+### Verification Results
+- `npm run build` (`vite build`) — succeeded in **3.59s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2027-01-01`: Full Platform & Admin Suite Expansion (6 Modules — Premium Polish & Push)
 
 **Objective & Timestamp:** Integrate all 6 major platform & Admin Console capabilities inspired by the shared reference walkthrough video with premium modern oxblood/gold UI polish across Backend and Web/Mobile-Web, then commit & push to `origin/release/54ba3db` (`2027-01-01T10:26+05:30`).
