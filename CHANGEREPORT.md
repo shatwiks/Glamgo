@@ -4,6 +4,25 @@
 
 ---
 
+## Prompt Entry — `2027-01-01`: Full Platform & Admin Suite Expansion (6 Modules — Premium Polish & Push)
+
+**Objective & Timestamp:** Integrate all 6 major platform & Admin Console capabilities inspired by the shared reference walkthrough video with premium modern oxblood/gold UI polish across Backend and Web/Mobile-Web, then commit & push to `origin/release/54ba3db` (`2027-01-01T10:26+05:30`).
+
+### Created / Modified Files
+- `backend/app/models/admin.py`, `order.py`, `commerce.py`, `__init__.py`, `backend/app/core/database.py`: Added `DeletedUserAudit`, `BroadcastCampaign`, `SupportInquiry`, and `SiteSetting` models + portable DDL, plus `coupons.min_order_amount`, `coupons.description`, `coupons.expires_at`, and `seller_escrow_records.payout_reference` columns/migrations.
+- `backend/app/services/email_service.py`: Added branded `EmailService.send_campaign_email()` reusing the Brevo/Resend/SMTP chain.
+- `backend/app/api/v1/users.py`: Added `POST /users/me/delete-account` (`DELETE` confirmation, blocks admins, archives `DeletedUserAudit`, deactivates partner assets & push tokens, anonymizes user).
+- `backend/app/api/v1/support.py` *(new)* & `api.py`: Added `POST /support/inquiries`, `GET /support/inquiries/my`, and `GET /cms/public`.
+- `backend/app/api/v1/admin.py`: Added `DELETE /users/{id}`, `GET /users/deleted`, `GET /users/export` (CSV formula-injection safe), `GET /analytics` (`7–90d`), multi-channel `POST /notifications/broadcast` (`push` + `in_app` + `email` + `selected`/`professionals`/`salon_owners`/`sellers`/`guests`) + `GET /notifications/history`, Coupons CRUD (`GET`/`POST`/`PATCH`/`DELETE /coupons`), Payouts (`GET /payouts`, `POST /payouts/mature`, `POST /payouts/{id}/disburse`), Support Inbox (`GET`/`PATCH /inquiries`), and Site CMS (`GET`/`PUT /cms`). Updated `GET /governance`.
+- `src/api.js`, `styles.css`, `src/app.js`: Added live CMS announcement banner (gold hairline + promo pill), self-service Delete Account Danger Zone, Support Ticket form + My Tickets preloaded inside `hydrateSession()`, and Admin Command Centre tabs for **Analytics** (dashed guide lines + hover-lift bars), **Users / Deleted Audit + CSV Export**, **3-Step Broadcast Studio** (dark lock-screen push mock + branded email live preview + campaign history), **Coupons**, **Payouts & Escrow**, **Support Inbox**, and **Site CMS**.
+- `backend/tests/test_platform_admin_suite.py` *(new)*: Added 4 end-to-end integration tests covering all 6 modules.
+
+### Verification Results
+- `pytest backend/tests -q --tb=short` (all 15 files, temp SQLite DB) — **65 passed** (`ALL_PYTEST_EXIT=0`).
+- `npm run build` (`vite build`) — succeeded in **3.06s** (`WEB_BUILD_EXIT=0`).
+
+---
+
 ## Prompt Entry — `2027-01-01`: One-Time Startup Location Prompt & CI/CD Green Fixes
 
 **Objective & Timestamp:** Ask for location once on first startup and keep the saved location permanently until changed, plus fix the failing GitHub Actions CI/CD tests and harden Render keep-alive retries (`2027-01-01T01:40+05:30`).

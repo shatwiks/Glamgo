@@ -8,7 +8,7 @@ from backend.app.models.booking import Booking
 from backend.app.models.order import Order, OrderItem, Coupon
 from backend.app.models.payment import PaymentTransaction
 from backend.app.models.review import Review
-from backend.app.models.admin import AdminAuditLog
+from backend.app.models.admin import AdminAuditLog, DeletedUserAudit, BroadcastCampaign, SupportInquiry, SiteSetting
 from backend.app.models.telemetry import DevicePushToken, AppTelemetryEvent
 from backend.app.models.commerce import (
     ReservationStatus, SubOrderStatus, ShipmentStatus, ReturnStatus, StockAction, EscrowStatus,
@@ -48,6 +48,10 @@ __all__ = [
     "PaymentTransaction",
     "Review",
     "AdminAuditLog",
+    "DeletedUserAudit",
+    "BroadcastCampaign",
+    "SupportInquiry",
+    "SiteSetting",
     "DevicePushToken",
     "AppTelemetryEvent",
     "SellerListing",

@@ -77,6 +77,14 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
     migrations["products"] = [("audience", "VARCHAR(20) NOT NULL DEFAULT 'unisex'")]
     migrations["partner_drafts"] = [("application_data_json", "TEXT")]
     migrations["whatsapp_login_challenges"] = [("failure_reason", "VARCHAR(255)")]
+    migrations["coupons"] = [
+        ("min_order_amount", f"{float_type} NOT NULL DEFAULT 0.0"),
+        ("description", "VARCHAR(255)"),
+        ("expires_at", dt_type),
+    ]
+    migrations["seller_escrow_records"] = [
+        ("payout_reference", "VARCHAR(120)"),
+    ]
 
     blob_type = "BYTEA" if dialect_name == "postgresql" else "BLOB"
     id_pk_type = "SERIAL PRIMARY KEY" if dialect_name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -141,6 +149,76 @@ def ensure_phase13_schema_columns(bind_engine=None) -> List[str]:
                 screen VARCHAR(100),
                 metadata_json TEXT,
                 created_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "deleted_user_audits" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS deleted_user_audits (
+                id {id_pk_type},
+                original_user_id INTEGER NOT NULL,
+                full_name VARCHAR(255) NOT NULL,
+                email VARCHAR(255) NOT NULL,
+                phone VARCHAR(50),
+                role VARCHAR(50) NOT NULL,
+                deleted_by VARCHAR(20) NOT NULL,
+                deleted_by_admin_id INTEGER,
+                source_panel VARCHAR(50) NOT NULL DEFAULT 'profile',
+                reason TEXT,
+                original_created_at {dt_type},
+                deleted_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "broadcast_campaigns" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS broadcast_campaigns (
+                id {id_pk_type},
+                admin_id INTEGER,
+                title VARCHAR(150) NOT NULL,
+                body TEXT NOT NULL,
+                target VARCHAR(50) NOT NULL,
+                channels_json TEXT NOT NULL DEFAULT '["push"]',
+                recipient_count INTEGER NOT NULL DEFAULT 0,
+                push_sent INTEGER NOT NULL DEFAULT 0,
+                push_failed INTEGER NOT NULL DEFAULT 0,
+                in_app_sent INTEGER NOT NULL DEFAULT 0,
+                email_sent INTEGER NOT NULL DEFAULT 0,
+                email_failed INTEGER NOT NULL DEFAULT 0,
+                created_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "support_inquiries" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS support_inquiries (
+                id {id_pk_type},
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                name VARCHAR(150) NOT NULL,
+                email VARCHAR(255) NOT NULL,
+                phone VARCHAR(50),
+                category VARCHAR(50) NOT NULL DEFAULT 'general',
+                subject VARCHAR(200) NOT NULL,
+                message TEXT NOT NULL,
+                status VARCHAR(30) NOT NULL DEFAULT 'open',
+                admin_reply TEXT,
+                resolved_by_admin_id INTEGER,
+                created_at {dt_type} NOT NULL,
+                updated_at {dt_type} NOT NULL
+            )
+            """
+        )
+    if "site_settings" not in existing_tables:
+        create_table_stmts.append(
+            f"""
+            CREATE TABLE IF NOT EXISTS site_settings (
+                key VARCHAR(100) PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT '',
+                updated_by_admin_id INTEGER,
+                updated_at {dt_type} NOT NULL
             )
             """
         )

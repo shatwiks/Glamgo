@@ -263,3 +263,60 @@ class EmailService:
         logger.info("[EMAIL DISPATCH] To: %s | OTP: %s", to_email, otp)
         print(f"\n[DEV EMAIL GATEWAY] To: {to_email} | OTP: {otp}\n")
         return True
+
+    @staticmethod
+    def send_campaign_email(
+        to_email: str,
+        subject: str,
+        body_text: str,
+        recipient_name: str = "",
+        cta_label: str = "Open GlamGo",
+        cta_url: str = "https://glamgo-um5p.vercel.app/",
+    ) -> bool:
+        """Dispatch a branded GlamGo announcement/campaign email safely (never raises)."""
+        import html as _html
+        try:
+            safe_to = str(to_email or "").strip()
+            if not safe_to or "@" not in safe_to:
+                return False
+            first = (recipient_name or "there").strip().split(" ")[0]
+            rendered_body = str(body_text or "").replace("{{name}}", first).replace("{name}", first)
+            safe_subject = str(subject or "GlamGo Update").strip()
+            safe_cta_label = _html.escape(str(cta_label or "Open GlamGo").strip())
+            raw_url = str(cta_url or "https://glamgo-um5p.vercel.app/").strip()
+            safe_cta_url = _html.escape(raw_url if raw_url.startswith("https://") else "https://glamgo-um5p.vercel.app/")
+            safe_body_html = _html.escape(rendered_body).replace("\n", "<br>")
+            safe_first = _html.escape(first)
+            plain_text = f"Hi {first},\n\n{rendered_body}\n\n{cta_label}: {safe_cta_url}\n\n— GlamGo"
+            html_content = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{_html.escape(safe_subject)}</title></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #F7F4EF; margin: 0; padding: 36px 18px;">
+  <div style="max-width: 540px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E5DDD2; border-radius: 12px; padding: 34px 30px;">
+    <div style="text-align: center; margin-bottom: 24px;">
+      <h1 style="font-size: 24px; font-weight: 800; letter-spacing: 0.14em; color: #4C0116; margin: 0;">GLAMGO<span style="color: #C5A059;">✦</span></h1>
+    </div>
+    <p style="font-size: 15px; color: #1E1C1A; margin: 0 0 12px;">Hi {safe_first},</p>
+    <p style="font-size: 14px; color: #4B433B; line-height: 1.65; margin: 0 0 24px;">{safe_body_html}</p>
+    <div style="text-align: center; margin-bottom: 20px;">
+      <a href="{safe_cta_url}" style="display: inline-block; background: #4C0116; color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 13px; padding: 12px 24px; border-radius: 999px;">{safe_cta_label}</a>
+    </div>
+    <hr style="border: 0; border-top: 1px solid #EFEAE1; margin: 22px 0 14px;">
+    <p style="font-size: 11px; color: #9C9389; text-align: center; margin: 0;">&copy; 2027 GlamGo Marketplace &middot; Bengaluru</p>
+  </div>
+</body>
+</html>"""
+            is_prod = str(getattr(settings, "ENVIRONMENT", "") or "").strip().lower() == "production"
+            providers = (
+                (_send_via_brevo, _send_via_resend, _send_via_smtp)
+                if is_prod
+                else (_send_via_smtp, _send_via_brevo, _send_via_resend)
+            )
+            for dispatch in providers:
+                if dispatch(safe_to, safe_subject, plain_text, html_content):
+                    return True
+            logger.info("[CAMPAIGN EMAIL FALLBACK] To: %s | Subject: %s", safe_to, safe_subject)
+            return True
+        except Exception as exc:
+            logger.error("Campaign email failed for %s: %s", to_email, exc)
+            return False

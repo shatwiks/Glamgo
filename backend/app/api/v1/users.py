@@ -1,4 +1,5 @@
 import re
+import secrets
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,8 +10,10 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.rate_limit import RateLimiter
 from backend.app.api.deps import get_current_user, get_optional_current_user
-from backend.app.models.user import User, Address, Notification
+from backend.app.models.user import User, UserRole, Address, Notification
+from backend.app.models.admin import DeletedUserAudit
 from backend.app.models.telemetry import DevicePushToken
+from backend.app.services.cache_service import cache_service
 from backend.app.schemas.user import (
     UserResponse, UserUpdate, AddressCreate, AddressResponse, NotificationResponse
 )
@@ -385,3 +388,60 @@ def redeem_reward_code(
         wallet_credits=float(locked_user.wallet_credits or 0.0),
         message=f"Referral code applied! ₹{bonus:.0f} added to your wallet (and ₹{bonus:.0f} sent to {referrer.full_name}).",
     )
+
+
+class SelfDeleteAccountRequest(BaseModel):
+    confirmation: str = Field(..., min_length=1, max_length=20)
+    reason: Optional[str] = Field(default=None, max_length=400)
+    source_panel: str = Field(default="profile", max_length=50)
+
+
+@router.post("/me/delete-account")
+def delete_my_account(
+    payload: SelfDeleteAccountRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.confirmation.strip().upper() != "DELETE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please type DELETE to confirm account deletion.",
+        )
+    if user.role == UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Administrator accounts cannot be self-deleted.",
+        )
+
+    from backend.app.api.v1.admin import _deactivate_partner_assets
+
+    now = datetime.now(timezone.utc)
+    db.add(
+        DeletedUserAudit(
+            original_user_id=user.id,
+            full_name=user.full_name,
+            email=user.email,
+            phone=user.phone,
+            role=user.role.value,
+            deleted_by="self",
+            deleted_by_admin_id=None,
+            source_panel=(payload.source_panel or "profile").strip()[:50],
+            reason=(payload.reason or "").strip()[:400] or None,
+            original_created_at=user.created_at,
+            deleted_at=now,
+        )
+    )
+    _deactivate_partner_assets(db, user.id)
+    db.query(DevicePushToken).filter(DevicePushToken.user_id == user.id).delete(synchronize_session=False)
+
+    user.is_active = False
+    user.full_name = "Deleted User"
+    user.email = f"deleted_{user.id}_{secrets.token_hex(4)}@deleted.glamgo.invalid"
+    user.phone = None
+    user.otp_code_hash = None
+    user.otp_expires_at = None
+    user.reset_token_hash = None
+    user.reset_token_expires_at = None
+    db.commit()
+    cache_service.invalidate_catalog()
+    return {"deleted": True, "user_id": user.id}

@@ -1038,6 +1038,120 @@ export async function apiConciergeChat({ message, location = '', city = '', audi
   });
 }
 
+// Self-service account deletion, Support Inquiries & Public Site CMS
+export async function apiDeleteMyAccount({ confirmation, reason = '', source_panel = 'profile' }) {
+  return await apiRequest('/users/me/delete-account', {
+    method: 'POST',
+    body: JSON.stringify({ confirmation, reason, source_panel }),
+  });
+}
+
+export async function apiSubmitSupportInquiry({ name, email, phone = '', category = 'general', subject, message }) {
+  return await apiRequest('/support/inquiries', {
+    method: 'POST',
+    body: JSON.stringify({ name, email, phone, category, subject, message }),
+  });
+}
+
+export async function apiGetMySupportInquiries() {
+  return await apiRequest('/support/inquiries/my');
+}
+
+export async function apiGetPublicCms() {
+  return await apiRequest('/cms/public');
+}
+
+// Admin Suite: Analytics, Deleted Users, CSV Export, Broadcast History, Coupons, Payouts, Support & CMS
+export async function apiAdminDeleteUser(userId, reason = '', sourcePanel = 'admin_panel') {
+  return await apiRequest(
+    `/admin/users/${encodeURIComponent(userId)}?reason=${encodeURIComponent(reason)}&source_panel=${encodeURIComponent(sourcePanel)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function apiAdminGetDeletedUsers() {
+  return await apiRequest('/admin/users/deleted');
+}
+
+export async function apiAdminExportUsersCsv(scope = 'active') {
+  const headers = {};
+  const token = tokenStorage.get();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetchWithTimeout(`${API_BASE}/admin/users/export?scope=${encodeURIComponent(scope)}`, { headers }, 30000);
+  if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+  return await res.text();
+}
+
+export async function apiAdminGetAnalytics(days = 30) {
+  return await apiRequest(`/admin/analytics?days=${encodeURIComponent(days)}`);
+}
+
+export async function apiAdminGetBroadcastHistory() {
+  return await apiRequest('/admin/notifications/history');
+}
+
+export async function apiAdminGetCoupons() {
+  return await apiRequest('/admin/coupons');
+}
+
+export async function apiAdminCreateCoupon(payload) {
+  return await apiRequest('/admin/coupons', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiAdminUpdateCoupon(couponId, payload) {
+  return await apiRequest(`/admin/coupons/${encodeURIComponent(couponId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiAdminDeleteCoupon(couponId) {
+  return await apiRequest(`/admin/coupons/${encodeURIComponent(couponId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function apiAdminGetPayouts() {
+  return await apiRequest('/admin/payouts');
+}
+
+export async function apiAdminMaturePayouts() {
+  return await apiRequest('/admin/payouts/mature', { method: 'POST' });
+}
+
+export async function apiAdminDisbursePayout(escrowId, payoutReference) {
+  return await apiRequest(`/admin/payouts/${encodeURIComponent(escrowId)}/disburse`, {
+    method: 'POST',
+    body: JSON.stringify({ payout_reference: payoutReference }),
+  });
+}
+
+export async function apiAdminGetInquiries(statusFilter = '') {
+  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+  return await apiRequest(`/admin/inquiries${qs}`);
+}
+
+export async function apiAdminUpdateInquiry(inquiryId, { status, admin_reply }) {
+  return await apiRequest(`/admin/inquiries/${encodeURIComponent(inquiryId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, admin_reply }),
+  });
+}
+
+export async function apiAdminGetCms() {
+  return await apiRequest('/admin/cms');
+}
+
+export async function apiAdminUpdateCms(settingsObj) {
+  return await apiRequest('/admin/cms', {
+    method: 'PUT',
+    body: JSON.stringify(settingsObj),
+  });
+}
+
 let _webErrorReportsSent = 0;
 export async function apiSendTelemetryEvent({ event_type = 'funnel', event_name, screen = '', metadata = null }) {
   try {

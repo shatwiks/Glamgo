@@ -1,10 +1,12 @@
+import csv
+import io
 import json
 import re
 import secrets
-from datetime import datetime, timezone
-from typing import List, Optional, Literal
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Literal
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -13,12 +15,14 @@ from backend.app.api.deps import require_admin
 from backend.app.models.user import User, UserRole, Notification
 from backend.app.models.catalog import Availability, Service, Salon, SalonStaff, Product, ProfessionalProfile, PartnerDraft
 from backend.app.models.booking import Booking, BookingStatus
-from backend.app.models.order import Order, OrderStatus, OrderItem
-from backend.app.models.commerce import SellerListing, SubOrderStatus
+from backend.app.models.order import Coupon, Order, OrderStatus, OrderItem
+from backend.app.models.commerce import EscrowStatus, SellerEscrowRecord, SellerListing, SubOrder, SubOrderStatus
 from backend.app.models.payment import PaymentTransaction
-from backend.app.models.admin import AdminAuditLog
+from backend.app.models.admin import AdminAuditLog, BroadcastCampaign, DeletedUserAudit, SiteSetting, SupportInquiry
 from backend.app.models.telemetry import DevicePushToken
+from backend.app.services.email_service import EmailService
 from backend.app.services.push_service import PushService
+from backend.app.api.v1.support import ALLOWED_CMS_KEYS, load_cms_settings, _serialize_inquiry
 from backend.app.schemas.user import UserResponse
 from backend.app.schemas.admin import (
     AdminStatsEnhancedResponse,
@@ -847,10 +851,24 @@ def get_admin_orders(
 
 class AdminBroadcastRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
-    body: str = Field(..., min_length=1, max_length=400)
-    target: Literal["all", "customers", "partners", "email"] = "all"
+    body: str = Field(..., min_length=1, max_length=1200)
+    target: Literal[
+        "all",
+        "customers",
+        "partners",
+        "professionals",
+        "salon_owners",
+        "sellers",
+        "guests",
+        "email",
+        "selected",
+    ] = "all"
     target_email: Optional[str] = None
     type: str = Field(default="system", max_length=32)
+    channels: List[str] = Field(default_factory=lambda: ["push", "in_app"])
+    recipient_ids: Optional[List[int]] = None
+    cta_label: Optional[str] = Field(default=None, max_length=60)
+    cta_url: Optional[str] = Field(default=None, max_length=300)
 
 
 @router.get("/notifications/stats")
@@ -900,84 +918,198 @@ def broadcast_notification(
     title = payload.title.strip()
     body = payload.body.strip()
     notif_type = (payload.type or "system").strip()[:32]
+    channels = [c.strip().lower() for c in (payload.channels or ["push", "in_app"]) if c.strip().lower() in ("push", "in_app", "email")]
+    if not channels:
+        channels = ["push", "in_app"]
 
-    user_q = db.query(User).filter(User.is_active == True)
-    if payload.target == "customers":
-        user_q = user_q.filter(User.role == UserRole.CUSTOMER)
-    elif payload.target == "partners":
-        user_q = user_q.filter(
-            User.role.in_([UserRole.PROFESSIONAL, UserRole.SALON_OWNER, UserRole.SELLER])
-        )
-    elif payload.target == "email":
-        email_clean = (payload.target_email or "").strip().lower()
-        if not email_clean or "@" not in email_clean:
+    users: List[User] = []
+    if payload.target != "guests":
+        user_q = db.query(User).filter(User.is_active == True)
+        if payload.target == "customers":
+            user_q = user_q.filter(User.role == UserRole.CUSTOMER)
+        elif payload.target == "partners":
+            user_q = user_q.filter(
+                User.role.in_([UserRole.PROFESSIONAL, UserRole.SALON_OWNER, UserRole.SELLER])
+            )
+        elif payload.target == "professionals":
+            user_q = user_q.filter(User.role == UserRole.PROFESSIONAL)
+        elif payload.target == "salon_owners":
+            user_q = user_q.filter(User.role == UserRole.SALON_OWNER)
+        elif payload.target == "sellers":
+            user_q = user_q.filter(User.role == UserRole.SELLER)
+        elif payload.target == "selected":
+            ids = [int(i) for i in (payload.recipient_ids or []) if isinstance(i, int) or str(i).isdigit()]
+            if not ids:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Select at least one recipient.",
+                )
+            user_q = user_q.filter(User.id.in_(ids))
+        elif payload.target == "email":
+            email_clean = (payload.target_email or "").strip().lower()
+            if not email_clean or "@" not in email_clean:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Please enter a valid recipient email address.",
+                )
+            user_q = user_q.filter(func.lower(User.email) == email_clean)
+
+        users = user_q.all()
+        if payload.target == "email" and not users:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Please enter a valid recipient email address.",
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No active user found with email '{payload.target_email}'.",
             )
-        user_q = user_q.filter(func.lower(User.email) == email_clean)
 
-    users = user_q.all()
-    if payload.target == "email" and not users:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No active user found with email '{payload.target_email}'.",
-        )
-
-    for u in users:
-        db.add(
-            Notification(
-                user_id=u.id,
-                type=notif_type,
-                text=f"{title}: {body}",
-                is_read=False,
+    in_app_sent = 0
+    if "in_app" in channels:
+        for u in users:
+            db.add(
+                Notification(
+                    user_id=u.id,
+                    type=notif_type,
+                    text=f"{title}: {body}",
+                    is_read=False,
+                )
             )
-        )
+            in_app_sent += 1
 
-    if payload.target == "all":
-        token_rows = (
-            db.query(DevicePushToken.token)
-            .filter(DevicePushToken.is_active == True)
-            .all()
-        )
-    else:
-        user_ids = [u.id for u in users]
-        token_rows = (
-            db.query(DevicePushToken.token)
-            .filter(
-                DevicePushToken.is_active == True,
-                DevicePushToken.user_id.in_(user_ids),
+    tokens: List[str] = []
+    if "push" in channels:
+        if payload.target == "all":
+            token_rows = (
+                db.query(DevicePushToken.token)
+                .filter(DevicePushToken.is_active == True)
+                .all()
             )
-            .all()
-            if user_ids
-            else []
-        )
-    tokens = [str(r[0]).strip() for r in token_rows if r and r[0]]
+        elif payload.target == "guests":
+            token_rows = (
+                db.query(DevicePushToken.token)
+                .filter(DevicePushToken.is_active == True, DevicePushToken.user_id.is_(None))
+                .all()
+            )
+        else:
+            user_ids = [u.id for u in users]
+            token_rows = (
+                db.query(DevicePushToken.token)
+                .filter(
+                    DevicePushToken.is_active == True,
+                    DevicePushToken.user_id.in_(user_ids),
+                )
+                .all()
+                if user_ids
+                else []
+            )
+        tokens = list(dict.fromkeys(str(r[0]).strip() for r in token_rows if r and r[0]))
 
+    push_res = {"attempted": 0, "accepted": 0, "failed": 0}
+    if "push" in channels and tokens:
+        push_res = PushService.send_tokens_sync(
+            tokens=tokens,
+            title=title,
+            body=body,
+            data={"type": notif_type, "broadcast": True},
+        )
+
+    email_sent = 0
+    email_failed = 0
+    if "email" in channels and users:
+        for u in users[:200]:
+            if not u.email or u.email.endswith(".invalid"):
+                continue
+            ok = EmailService.send_campaign_email(
+                to_email=u.email,
+                subject=title,
+                body_text=body,
+                recipient_name=u.full_name or "",
+                cta_label=payload.cta_label or "Open GlamGo",
+                cta_url=payload.cta_url or "https://glamgo-um5p.vercel.app/",
+            )
+            if ok:
+                email_sent += 1
+            else:
+                email_failed += 1
+
+    campaign = BroadcastCampaign(
+        admin_id=admin_user.id,
+        title=title[:150],
+        body=body,
+        target=payload.target,
+        channels_json=json.dumps(channels),
+        recipient_count=len(users) if payload.target != "guests" else len(tokens),
+        push_sent=push_res["accepted"],
+        push_failed=push_res["failed"],
+        in_app_sent=in_app_sent,
+        email_sent=email_sent,
+        email_failed=email_failed,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(campaign)
     log_admin_action(
         db=db,
         admin_id=admin_user.id,
         action="BROADCAST_NOTIFICATION",
         target_type="notification",
         target_id=payload.target,
-        details={"title": title[:60], "users": len(users), "devices": len(tokens)},
+        details={
+            "title": title[:60],
+            "channels": channels,
+            "users": len(users),
+            "devices": len(tokens),
+            "email_sent": email_sent,
+        },
         ip_address=request.client.host if request.client else None,
         commit=False,
     )
     db.commit()
+    db.refresh(campaign)
 
-    push_res = PushService.send_tokens_sync(
-        tokens=tokens,
-        title=title,
-        body=body,
-        data={"type": notif_type, "broadcast": True},
-    )
     return {
+        "campaign_id": campaign.id,
+        "target": payload.target,
+        "channels": channels,
         "users_notified": len(users),
+        "in_app_sent": in_app_sent,
         "devices_targeted": push_res["attempted"],
         "push_accepted": push_res["accepted"],
         "push_failed": push_res["failed"],
+        "email_sent": email_sent,
+        "email_failed": email_failed,
     }
+
+
+@router.get("/notifications/history")
+def get_broadcast_history(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    rows = (
+        db.query(BroadcastCampaign)
+        .order_by(BroadcastCampaign.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    out = []
+    for r in rows:
+        try:
+            ch = json.loads(r.channels_json or '["push"]')
+        except Exception:
+            ch = ["push"]
+        out.append({
+            "id": r.id,
+            "title": r.title,
+            "body": r.body,
+            "target": r.target,
+            "channels": ch,
+            "recipient_count": r.recipient_count,
+            "push_sent": r.push_sent,
+            "push_failed": r.push_failed,
+            "in_app_sent": r.in_app_sent,
+            "email_sent": r.email_sent,
+            "email_failed": r.email_failed,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+    return out
 
 
 class AdminCancelReasonRequest(BaseModel):
@@ -1164,8 +1296,12 @@ def get_admin_governance(_admin: User = Depends(require_admin)):
             {"id": "catalog", "title": "Full Catalog Governance", "desc": "View active & inactive listings across Services, Salons, Products, and Specialists; update audience tags or safely remove/deactivate items."},
             {"id": "users", "title": "Customer & Partner Access", "desc": "Search accounts, assign non-admin roles (customer, professional, salon owner, seller), and suspend or reactivate accounts."},
             {"id": "operations", "title": "Safe Order & Booking Cancellation", "desc": "Cancel active bookings or placed/packed orders with automatic customer notifications and audit trails."},
-            {"id": "broadcast", "title": "Broadcast & Push Alerts", "desc": "Send announcements to all app users, customers, partners, or a single email via in-app + Firebase FCM."},
-            {"id": "diagnostics", "title": "Diagnostics & Audit Oversight", "desc": "Inspect 7-day client crashes, funnel metrics, and the append-only admin audit log."},
+            {"id": "broadcast", "title": "Broadcast & Multi-Channel Studio", "desc": "Send announcements to audience segments or hand-picked users via Push, In-App, and Email with campaign logs."},
+            {"id": "analytics", "title": "Growth & Platform Analytics", "desc": "Track daily sign-ups, bookings, orders, revenue, categories, and top cities across 7–90 day windows."},
+            {"id": "coupons", "title": "Promo Coupons Management", "desc": "Create, pause, and audit discount codes with usage counts and minimum order limits."},
+            {"id": "payouts", "title": "Partner Escrow & Payouts", "desc": "Mature eligible escrow batches and record verified bank/UTR settlement references."},
+            {"id": "support", "title": "Support Inbox & Site CMS", "desc": "Reply to customer support tickets and update announcement banners/contact info live without redeploying."},
+            {"id": "diagnostics", "title": "Diagnostics & Audit Oversight", "desc": "Inspect 7-day client crashes, deleted-user audits, and the append-only admin audit log."},
         ],
         "restricted_guardrails": [
             {"id": "no_admin_escalation", "title": "No Admin Creation or Modification", "desc": "Admins cannot promote accounts to admin, demote themselves, or suspend/modify other admin accounts via the dashboard."},
@@ -1176,3 +1312,664 @@ def get_admin_governance(_admin: User = Depends(require_admin)):
             {"id": "no_in_transit_cancel", "title": "No Mid-Transit or Completed Cancellations", "desc": "Orders already in transit/delivered, completed bookings, and payments awaiting reconciliation are protected from accidental cancellation."},
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# Deleted Users Audit, Admin Delete & CSV Export
+# ---------------------------------------------------------------------------
+
+def _csv_safe(val: object) -> str:
+    s = str("" if val is None else val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+@router.get("/users/deleted")
+def get_deleted_users(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    rows = db.query(DeletedUserAudit).order_by(DeletedUserAudit.deleted_at.desc()).limit(200).all()
+    by_role: Dict[str, int] = {}
+    self_del = 0
+    admin_del = 0
+    items = []
+    for r in rows:
+        if r.deleted_by == "self":
+            self_del += 1
+        else:
+            admin_del += 1
+        by_role[r.role] = by_role.get(r.role, 0) + 1
+        items.append({
+            "id": r.id,
+            "original_user_id": r.original_user_id,
+            "full_name": r.full_name,
+            "email": r.email,
+            "phone": r.phone or "",
+            "role": r.role,
+            "deleted_by": r.deleted_by,
+            "deleted_by_admin_id": r.deleted_by_admin_id,
+            "source_panel": r.source_panel,
+            "reason": r.reason or "",
+            "original_created_at": r.original_created_at.isoformat() if r.original_created_at else None,
+            "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
+        })
+    return {
+        "summary": {
+            "total_deleted": len(rows),
+            "self_deleted": self_del,
+            "admin_deleted": admin_del,
+            "by_role": by_role,
+        },
+        "items": items,
+    }
+
+
+@router.get("/users/export")
+def export_users_csv(
+    scope: str = Query("active"),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    if scope.strip().lower() == "deleted":
+        writer.writerow(["Original ID", "Name", "Email", "Phone", "Role", "Deleted By", "Source Panel", "Reason", "Deleted At"])
+        for r in db.query(DeletedUserAudit).order_by(DeletedUserAudit.deleted_at.desc()).all():
+            writer.writerow([
+                r.original_user_id,
+                _csv_safe(r.full_name),
+                _csv_safe(r.email),
+                _csv_safe(r.phone),
+                _csv_safe(r.role),
+                _csv_safe(r.deleted_by),
+                _csv_safe(r.source_panel),
+                _csv_safe(r.reason),
+                r.deleted_at.isoformat() if r.deleted_at else "",
+            ])
+        filename = "glamgo-deleted-users.csv"
+    else:
+        writer.writerow(["ID", "Name", "Email", "Phone", "Role", "Active", "Wallet Credits", "Created At"])
+        for u in db.query(User).order_by(User.id.asc()).all():
+            writer.writerow([
+                u.id,
+                _csv_safe(u.full_name),
+                _csv_safe(u.email),
+                _csv_safe(u.phone),
+                _csv_safe(u.role.value if hasattr(u.role, "value") else u.role),
+                "yes" if u.is_active else "no",
+                round(float(u.wallet_credits or 0.0), 2),
+                u.created_at.isoformat() if u.created_at else "",
+            ])
+        filename = "glamgo-users.csv"
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.delete("/users/{user_id}")
+def admin_delete_user(
+    user_id: int,
+    request: Request,
+    reason: str = Query(default="", max_length=400),
+    source_panel: str = Query(default="admin_panel", max_length=50),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    if user_id == admin_user.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own administrator account.")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if user.role == UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Administrator accounts cannot be deleted from this panel.")
+
+    now = datetime.now(timezone.utc)
+    db.add(
+        DeletedUserAudit(
+            original_user_id=user.id,
+            full_name=user.full_name,
+            email=user.email,
+            phone=user.phone,
+            role=user.role.value,
+            deleted_by="admin",
+            deleted_by_admin_id=admin_user.id,
+            source_panel=(source_panel or "admin_panel").strip()[:50],
+            reason=reason.strip()[:400] or None,
+            original_created_at=user.created_at,
+            deleted_at=now,
+        )
+    )
+    _deactivate_partner_assets(db, user.id)
+    db.query(DevicePushToken).filter(DevicePushToken.user_id == user.id).delete(synchronize_session=False)
+    orig_email = user.email
+    user.is_active = False
+    user.full_name = "Deleted User"
+    user.email = f"deleted_{user.id}_{secrets.token_hex(4)}@deleted.glamgo.invalid"
+    user.phone = None
+    user.otp_code_hash = None
+    user.otp_expires_at = None
+    user.reset_token_hash = None
+    user.reset_token_expires_at = None
+
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="DELETE_USER",
+        target_type="USER",
+        target_id=str(user_id),
+        details={"email": orig_email, "reason": reason.strip()[:200]},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    cache_service.invalidate_catalog()
+    return {"deleted": True, "user_id": user_id}
+
+
+# ---------------------------------------------------------------------------
+# Growth & Platform Analytics (7 / 14 / 30 / 90 days)
+# ---------------------------------------------------------------------------
+
+def _as_date_str(dt: Optional[datetime]) -> Optional[str]:
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    return dt.strftime("%Y-%m-%d")
+
+
+@router.get("/analytics")
+def get_admin_analytics(
+    days: int = Query(30, ge=7, le=90),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    today = datetime.now(timezone.utc).date()
+    date_keys = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
+    date_set = set(date_keys)
+    daily_map: Dict[str, Dict[str, float]] = {
+        dk: {"date": dk, "signups": 0, "bookings": 0, "orders": 0, "revenue": 0.0}
+        for dk in date_keys
+    }
+
+    role_breakdown: Dict[str, int] = {}
+    users = db.query(User).all()
+    for u in users:
+        if u.is_active:
+            rk = u.role.value if hasattr(u.role, "value") else str(u.role)
+            role_breakdown[rk] = role_breakdown.get(rk, 0) + 1
+        ds = _as_date_str(u.created_at)
+        if ds and ds in date_set and not (u.email or "").endswith(".invalid"):
+            daily_map[ds]["signups"] += 1
+
+    bookings = db.query(Booking).all()
+    window_revenue = 0.0
+    for b in bookings:
+        ds = _as_date_str(b.created_at)
+        if ds and ds in date_set:
+            daily_map[ds]["bookings"] += 1
+            if b.status != BookingStatus.CANCELLED:
+                amt = float(b.price or 0.0)
+                daily_map[ds]["revenue"] = round(daily_map[ds]["revenue"] + amt, 2)
+                window_revenue += amt
+
+    orders = db.query(Order).all()
+    for o in orders:
+        ds = _as_date_str(o.created_at)
+        if ds and ds in date_set:
+            daily_map[ds]["orders"] += 1
+            if o.status != OrderStatus.CANCELLED:
+                amt = float(o.total or 0.0)
+                daily_map[ds]["revenue"] = round(daily_map[ds]["revenue"] + amt, 2)
+                window_revenue += amt
+
+    category_counts: Dict[str, int] = {}
+    for s in db.query(Service).filter(Service.is_active == True).all():
+        ck = (s.category or "General").strip()
+        category_counts[ck] = category_counts.get(ck, 0) + 1
+    for p in db.query(Product).filter(Product.is_active == True).all():
+        ck = (p.category or "Beauty").strip()
+        category_counts[ck] = category_counts.get(ck, 0) + 1
+
+    city_counts: Dict[str, int] = {}
+    for sal in db.query(Salon).filter(Salon.is_active == True).all():
+        ck = (sal.city or "Bengaluru").strip()
+        city_counts[ck] = city_counts.get(ck, 0) + 1
+    for pro in db.query(ProfessionalProfile).filter(ProfessionalProfile.is_verified == True).all():
+        ck = (pro.city or "Bengaluru").strip()
+        city_counts[ck] = city_counts.get(ck, 0) + 1
+
+    campaigns_sent = db.query(func.count(BroadcastCampaign.id)).scalar() or 0
+    open_tickets = db.query(func.count(SupportInquiry.id)).filter(SupportInquiry.status == "open").scalar() or 0
+    deleted_count = db.query(func.count(DeletedUserAudit.id)).scalar() or 0
+
+    return {
+        "days": days,
+        "kpis": {
+            "signups_window": int(sum(d["signups"] for d in daily_map.values())),
+            "bookings_window": int(sum(d["bookings"] for d in daily_map.values())),
+            "orders_window": int(sum(d["orders"] for d in daily_map.values())),
+            "revenue_window": round(window_revenue, 2),
+            "active_users": int(sum(role_breakdown.values())),
+            "deleted_users": int(deleted_count),
+            "campaigns_sent": int(campaigns_sent),
+            "open_inquiries": int(open_tickets),
+        },
+        "daily": [daily_map[dk] for dk in date_keys],
+        "role_breakdown": [{"label": k, "count": v} for k, v in sorted(role_breakdown.items(), key=lambda x: -x[1])],
+        "category_breakdown": [{"label": k, "count": v} for k, v in sorted(category_counts.items(), key=lambda x: -x[1])[:8]],
+        "city_breakdown": [{"label": k, "count": v} for k, v in sorted(city_counts.items(), key=lambda x: -x[1])[:8]],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Coupons CRUD
+# ---------------------------------------------------------------------------
+
+class CouponCreateRequest(BaseModel):
+    code: str = Field(..., min_length=3, max_length=40)
+    discount_percent: float = Field(..., ge=1, le=90)
+    max_discount: float = Field(default=300.0, ge=0)
+    min_order_amount: float = Field(default=0.0, ge=0)
+    description: Optional[str] = Field(default=None, max_length=255)
+    is_active: bool = True
+
+
+class CouponUpdateRequest(BaseModel):
+    discount_percent: Optional[float] = Field(default=None, ge=1, le=90)
+    max_discount: Optional[float] = Field(default=None, ge=0)
+    min_order_amount: Optional[float] = Field(default=None, ge=0)
+    description: Optional[str] = Field(default=None, max_length=255)
+    is_active: Optional[bool] = None
+
+
+def _serialize_coupon(c: Coupon, usage: int) -> dict:
+    return {
+        "id": c.id,
+        "code": c.code,
+        "discount_percent": float(c.discount_percent or 0.0),
+        "max_discount": float(c.max_discount or 0.0),
+        "min_order_amount": float(c.min_order_amount or 0.0),
+        "description": c.description or "",
+        "is_active": bool(c.is_active),
+        "usage_count": int(usage),
+    }
+
+
+@router.get("/coupons")
+def list_admin_coupons(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    coupons = db.query(Coupon).order_by(Coupon.id.desc()).all()
+    usage_rows = (
+        db.query(func.upper(Order.coupon_code), func.count(Order.id))
+        .filter(Order.coupon_code.isnot(None))
+        .group_by(func.upper(Order.coupon_code))
+        .all()
+    )
+    usage_map = {str(code): int(cnt) for code, cnt in usage_rows if code}
+    return [_serialize_coupon(c, usage_map.get(c.code.upper(), 0)) for c in coupons]
+
+
+@router.post("/coupons")
+def create_admin_coupon(
+    payload: CouponCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    code = re.sub(r"[^A-Z0-9_-]", "", payload.code.strip().upper())
+    if len(code) < 3:
+        raise HTTPException(status_code=400, detail="Coupon code must contain at least 3 letters/digits.")
+    if db.query(Coupon).filter(func.upper(Coupon.code) == code).first():
+        raise HTTPException(status_code=400, detail=f"Coupon '{code}' already exists.")
+    c = Coupon(
+        code=code,
+        discount_percent=float(payload.discount_percent),
+        max_discount=float(payload.max_discount),
+        min_order_amount=float(payload.min_order_amount),
+        description=(payload.description or "").strip()[:255] or None,
+        is_active=bool(payload.is_active),
+    )
+    db.add(c)
+    db.flush()
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="CREATE_COUPON",
+        target_type="coupon",
+        target_id=code,
+        details={"discount_percent": c.discount_percent, "max_discount": c.max_discount},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(c)
+    return _serialize_coupon(c, 0)
+
+
+@router.patch("/coupons/{coupon_id}")
+def update_admin_coupon(
+    coupon_id: int,
+    payload: CouponUpdateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    c = db.query(Coupon).filter(Coupon.id == coupon_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Coupon not found.")
+    if payload.discount_percent is not None:
+        c.discount_percent = float(payload.discount_percent)
+    if payload.max_discount is not None:
+        c.max_discount = float(payload.max_discount)
+    if payload.min_order_amount is not None:
+        c.min_order_amount = float(payload.min_order_amount)
+    if payload.description is not None:
+        c.description = payload.description.strip()[:255] or None
+    if payload.is_active is not None:
+        c.is_active = bool(payload.is_active)
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="UPDATE_COUPON",
+        target_type="coupon",
+        target_id=c.code,
+        details={"is_active": c.is_active, "discount_percent": c.discount_percent},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(c)
+    usage = db.query(func.count(Order.id)).filter(func.upper(Order.coupon_code) == c.code.upper()).scalar() or 0
+    return _serialize_coupon(c, int(usage))
+
+
+@router.delete("/coupons/{coupon_id}")
+def delete_admin_coupon(
+    coupon_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    c = db.query(Coupon).filter(Coupon.id == coupon_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Coupon not found.")
+    code = c.code
+    db.delete(c)
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="DELETE_COUPON",
+        target_type="coupon",
+        target_id=code,
+        details={},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    return {"deleted": True, "code": code}
+
+
+# ---------------------------------------------------------------------------
+# Seller Escrow & Payouts Operations
+# ---------------------------------------------------------------------------
+
+class PayoutDisburseRequest(BaseModel):
+    payout_reference: str = Field(..., min_length=3, max_length=120)
+
+
+@router.get("/payouts")
+def list_admin_payouts(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    records = db.query(SellerEscrowRecord).order_by(SellerEscrowRecord.created_at.desc()).limit(200).all()
+    seller_ids = {r.seller_id for r in records}
+    sub_ids = {r.suborder_id for r in records}
+    sellers = {u.id: u for u in db.query(User).filter(User.id.in_(seller_ids)).all()} if seller_ids else {}
+    subs = {s.id: s for s in db.query(SubOrder).filter(SubOrder.id.in_(sub_ids)).all()} if sub_ids else {}
+
+    summary = {
+        "held_total": 0.0,
+        "matured_total": 0.0,
+        "disbursed_total": 0.0,
+        "clawback_total": 0.0,
+        "held_count": 0,
+        "matured_count": 0,
+        "disbursed_count": 0,
+    }
+    items = []
+    for r in records:
+        st = r.status.value if hasattr(r.status, "value") else str(r.status)
+        net = float(r.net_settlement or 0.0)
+        if r.status == EscrowStatus.HELD_IN_ESCROW:
+            summary["held_total"] = round(summary["held_total"] + net, 2)
+            summary["held_count"] += 1
+        elif r.status == EscrowStatus.MATURED:
+            summary["matured_total"] = round(summary["matured_total"] + net, 2)
+            summary["matured_count"] += 1
+        elif r.status == EscrowStatus.DISBURSED:
+            summary["disbursed_total"] = round(summary["disbursed_total"] + net, 2)
+            summary["disbursed_count"] += 1
+        elif r.status == EscrowStatus.CLAWBACK_REFUND:
+            summary["clawback_total"] = round(summary["clawback_total"] + float(r.refunded_amount or net), 2)
+        seller = sellers.get(r.seller_id)
+        sub = subs.get(r.suborder_id)
+        items.append({
+            "id": r.id,
+            "suborder_id": r.suborder_id,
+            "order_id": sub.parent_order_id if sub else "",
+            "suborder_status": sub.status.value if (sub and hasattr(sub.status, "value")) else "",
+            "seller_id": r.seller_id,
+            "seller_name": seller.full_name if seller else f"Seller #{r.seller_id}",
+            "seller_email": seller.email if seller else "",
+            "gross_amount": round(float(r.gross_amount or 0.0), 2),
+            "platform_fee": round(float(r.platform_fee or 0.0), 2),
+            "net_settlement": round(net, 2),
+            "status": st,
+            "payout_reference": r.payout_reference or "",
+            "delivered_at": r.delivered_at.isoformat() if r.delivered_at else None,
+            "matures_at": r.matures_at.isoformat() if r.matures_at else None,
+            "disbursed_at": r.disbursed_at.isoformat() if r.disbursed_at else None,
+        })
+    return {"summary": summary, "items": items}
+
+
+@router.post("/payouts/mature")
+def trigger_escrow_maturity(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    from backend.app.services.commerce_service import CommerceService
+    count = CommerceService.mature_escrow_records(db)
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="MATURE_ESCROW",
+        target_type="escrow",
+        target_id="batch",
+        details={"matured_count": count},
+        ip_address=request.client.host if request.client else None,
+        commit=True,
+    )
+    return {"matured_count": int(count)}
+
+
+@router.post("/payouts/{escrow_id}/disburse")
+def disburse_escrow_payout(
+    escrow_id: int,
+    payload: PayoutDisburseRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    rec = db.query(SellerEscrowRecord).filter(SellerEscrowRecord.id == escrow_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Escrow batch not found.")
+    if rec.status == EscrowStatus.DISBURSED:
+        raise HTTPException(status_code=400, detail="Escrow batch is already disbursed.")
+    if rec.status == EscrowStatus.CLAWBACK_REFUND:
+        raise HTTPException(status_code=400, detail="Cannot disburse a refunded/clawback batch.")
+
+    sub = db.query(SubOrder).filter(SubOrder.id == rec.suborder_id).first()
+    if rec.status == EscrowStatus.HELD_IN_ESCROW and (not sub or sub.status != SubOrderStatus.DELIVERED):
+        raise HTTPException(
+            status_code=400,
+            detail="Only matured escrow batches (or delivered orders) can be marked disbursed.",
+        )
+
+    ref = payload.payout_reference.strip()[:120]
+    rec.status = EscrowStatus.DISBURSED
+    rec.payout_reference = ref
+    rec.disbursed_at = datetime.now(timezone.utc)
+    db.add(
+        Notification(
+            user_id=rec.seller_id,
+            type="payout",
+            text=f"Payout of ₹{rec.net_settlement:.2f} for suborder #{rec.suborder_id} has been disbursed (Ref: {ref}).",
+            is_read=False,
+        )
+    )
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="DISBURSE_PAYOUT",
+        target_type="escrow",
+        target_id=str(rec.id),
+        details={"suborder_id": rec.suborder_id, "amount": rec.net_settlement, "payout_reference": ref},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(rec)
+    PushService.notify_user_async(
+        db,
+        rec.seller_id,
+        "Payout Disbursed",
+        f"₹{rec.net_settlement:.2f} settled (Ref: {ref}).",
+        {"type": "payout", "id": rec.suborder_id},
+    )
+    return {
+        "id": rec.id,
+        "status": rec.status.value,
+        "payout_reference": rec.payout_reference,
+        "disbursed_at": rec.disbursed_at.isoformat() if rec.disbursed_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Support Inquiries Inbox & Site CMS
+# ---------------------------------------------------------------------------
+
+class InquiryUpdateRequest(BaseModel):
+    status: Literal["open", "in_progress", "resolved"]
+    admin_reply: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.get("/inquiries")
+def list_admin_inquiries(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    all_rows = db.query(SupportInquiry).order_by(SupportInquiry.created_at.desc()).limit(200).all()
+    counts = {"all": len(all_rows), "open": 0, "in_progress": 0, "resolved": 0}
+    for r in all_rows:
+        if r.status in counts:
+            counts[r.status] += 1
+    sf = (status_filter or "").strip().lower()
+    filtered = [r for r in all_rows if r.status == sf] if sf in ("open", "in_progress", "resolved") else all_rows
+    return {"counts": counts, "items": [_serialize_inquiry(r) for r in filtered]}
+
+
+@router.patch("/inquiries/{inquiry_id}")
+def update_admin_inquiry(
+    inquiry_id: int,
+    payload: InquiryUpdateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    row = db.query(SupportInquiry).filter(SupportInquiry.id == inquiry_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Support inquiry not found.")
+    row.status = payload.status
+    if payload.admin_reply is not None:
+        row.admin_reply = payload.admin_reply.strip()[:2000]
+    if payload.status == "resolved":
+        row.resolved_by_admin_id = admin_user.id
+    row.updated_at = datetime.now(timezone.utc)
+
+    if row.user_id and payload.admin_reply:
+        db.add(
+            Notification(
+                user_id=row.user_id,
+                type="system",
+                text=f"Support reply on '{row.subject}': {row.admin_reply[:180]}",
+                is_read=False,
+            )
+        )
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="UPDATE_INQUIRY",
+        target_type="support_inquiry",
+        target_id=str(row.id),
+        details={"status": row.status, "has_reply": bool(row.admin_reply)},
+        ip_address=request.client.host if request.client else None,
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    if row.user_id and payload.admin_reply:
+        PushService.notify_user_async(
+            db,
+            row.user_id,
+            "GlamGo Support Reply",
+            row.admin_reply[:120],
+            {"type": "support", "id": str(row.id)},
+        )
+    return _serialize_inquiry(row)
+
+
+@router.get("/cms")
+def get_admin_cms(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    return load_cms_settings(db)
+
+
+@router.put("/cms")
+def update_admin_cms(
+    request: Request,
+    payload: Dict[str, str] = Body(...),
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
+    now = datetime.now(timezone.utc)
+    updated_keys: List[str] = []
+    for k, v in (payload or {}).items():
+        if k not in ALLOWED_CMS_KEYS:
+            continue
+        clean_val = str(v if v is not None else "").strip()[:500]
+        row = db.query(SiteSetting).filter(SiteSetting.key == k).first()
+        if row:
+            row.value = clean_val
+            row.updated_by_admin_id = admin_user.id
+            row.updated_at = now
+        else:
+            db.add(SiteSetting(key=k, value=clean_val, updated_by_admin_id=admin_user.id, updated_at=now))
+        updated_keys.append(k)
+
+    log_admin_action(
+        db=db,
+        admin_id=admin_user.id,
+        action="UPDATE_CMS",
+        target_type="site_cms",
+        target_id="global",
+        details={"updated_keys": updated_keys},
+        ip_address=request.client.host if (request and request.client) else None,
+        commit=False,
+    )
+    db.commit()
+    return load_cms_settings(db)

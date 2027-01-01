@@ -141,6 +141,26 @@ import {
   apiSendAdminBroadcast,
   apiGetAdminTelemetrySummary,
   apiGetAdminGovernance,
+  apiDeleteMyAccount,
+  apiSubmitSupportInquiry,
+  apiGetMySupportInquiries,
+  apiGetPublicCms,
+  apiAdminDeleteUser,
+  apiAdminGetDeletedUsers,
+  apiAdminExportUsersCsv,
+  apiAdminGetAnalytics,
+  apiAdminGetBroadcastHistory,
+  apiAdminGetCoupons,
+  apiAdminCreateCoupon,
+  apiAdminUpdateCoupon,
+  apiAdminDeleteCoupon,
+  apiAdminGetPayouts,
+  apiAdminMaturePayouts,
+  apiAdminDisbursePayout,
+  apiAdminGetInquiries,
+  apiAdminUpdateInquiry,
+  apiAdminGetCms,
+  apiAdminUpdateCms,
   apiCreatePaymentOrder,
   apiVerifyPayment,
   apiCreateReview,
@@ -2246,7 +2266,10 @@ function header(){
         '</div>' +
       '</div>'
     : '';
-  return '<div class="site-shell"><header class="header">' +
+  const cmsBannerHtml = (state.siteCms?.announcement_enabled === 'true' && String(state.siteCms?.announcement_text || '').trim())
+    ? '<div class="gg-cms-banner">' + esc(state.siteCms.announcement_text) + (state.siteCms.featured_coupon ? ' · Use <strong>' + esc(state.siteCms.featured_coupon) + '</strong>' : '') + '</div>'
+    : '';
+  return '<div class="site-shell">' + cmsBannerHtml + '<header class="header">' +
     '<a class="wordmark" href="/" data-action="public-home" aria-label="GLAMGO Home"><img src="./assets/glamgo-logo.png" alt="GLAMGO" class="brand-logo-img"></a>' +
     expSwitcherHtml +
     '<div class="header-location"><button type="button" class="header-location-btn" data-action="location" aria-label="Change location: '+esc(state.location)+'">'+icon('pin',16)+'<span class="header-location-text">'+esc(state.location)+'</span>'+icon('chevron',14)+'</button></div>' +
@@ -3007,6 +3030,22 @@ function renderSupportChannelsHtml() {
       '<button type="button" class="btn btn-primary btn-sm" data-action="toggle-ai-chat">' + icon('spark', 15) + ' Ask GlamGo AI Concierge</button>' +
       '<a class="btn btn-outline btn-sm" href="' + esc(conciergeWaUrl('Hi GlamGo! I have a support question.')) + '" target="_blank" rel="noopener noreferrer">' + icon('whatsapp', 15) + ' Chat on WhatsApp</a>' +
     '</div>' +
+    '<form id="support-ticket-form" class="support-ticket-form">' +
+      '<h4 style="margin:2px 0 0">Submit a Support Ticket</h4>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px">' +
+        '<input name="name" required placeholder="Your name" value="' + esc(state.user?.name || '') + '">' +
+        '<input name="email" type="email" required placeholder="Email address" value="' + esc(state.user?.email || '') + '">' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px">' +
+        '<select name="category"><option value="general">General</option><option value="booking">Booking</option><option value="order">Order</option><option value="payment">Payment</option><option value="refund">Refund</option><option value="partner">Partner</option><option value="technical">Technical</option></select>' +
+        '<input name="subject" required minlength="3" placeholder="Short subject">' +
+      '</div>' +
+      '<textarea name="message" required minlength="5" rows="3" placeholder="Describe how our team can help..."></textarea>' +
+      '<div><button type="submit" class="btn btn-primary btn-sm">Send Ticket</button></div>' +
+    '</form>' +
+    ((state.signedIn && Array.isArray(state.myTickets) && state.myTickets.length)
+      ? '<div style="margin-top:16px"><h4>My Support Tickets</h4>' + state.myTickets.map(t => '<div class="inquiry-card"><strong>' + esc(t.subject) + '</strong> <span class="badge ' + adminBadgeClass(t.status === 'resolved' ? 'approved' : 'pending') + '">' + esc(t.status) + '</span><p style="margin:6px 0 0">' + esc(t.message) + '</p>' + (t.admin_reply ? '<p style="margin:6px 0 0;color:#1e6b45"><strong>GlamGo Reply:</strong> ' + esc(t.admin_reply) + '</p>' : '') + '</div>').join('') + '</div>'
+      : '') +
   '</div>';
 }
 
@@ -3014,7 +3053,7 @@ function account(){
   const tabs = ['Overview','Personal information','Saved addresses','My bookings','My orders','Wishlist','Payment methods','Notifications','Coupons & rewards','Reviews','Customer support'];
   let content = '';
   if(state.accountTab==='Overview') content='<div class="account-welcome"><p class="eyebrow">GOOD TO SEE YOU</p><h2>Hello, '+esc(state.user.name.split(' ')[0])+'.</h2><p>Every side of beauty, together in one place.</p></div>'+(state.user?.role==='admin'?'<div class="account-block" style="border:1px solid var(--champagne);background:rgba(197,167,125,0.06);margin-bottom:20px"><h3>Platform Administrator</h3><p>You have full governance authority across partner onboarding, users, bookings, orders, and economics.</p>'+button('Admin Command Centre '+icon('arrow',16),'admin','btn-primary')+'</div>':'')+'<div class="account-quick"><button data-action="account-tab" data-id="My bookings">'+icon('calendar',23)+'<strong>'+state.bookings.length+(state.bookings.length===1?' booking':' bookings')+'</strong><span>Appointments and home services</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="My orders">'+icon('bag',23)+'<strong>'+state.orders.length+(state.orders.length===1?' order':' orders')+'</strong><span>Your beauty store purchases</span>'+icon('arrow',17)+'</button><button data-action="account-tab" data-id="Wishlist">'+icon('heart',23)+'<strong>'+state.wishlist.length+' saved</strong><span>Things you love</span>'+icon('arrow',17)+'</button></div><div class="account-block"><h3>Your details</h3><p>'+esc(state.user.email)+' · '+esc(state.user.phone)+'</p><button data-action="account-tab" data-id="Personal information">Edit information '+icon('arrow',15)+'</button></div>';
-  else if(state.accountTab==='Personal information') content='<div class="account-block"><h2>Personal information</h2><p>Keep your contact details current for bookings and orders.</p><form id="profile-form" class="form-grid"><label>Full name<input name="name" required value="'+esc(state.user.name)+'"></label><label>Email address<input name="email" type="email" required value="'+esc(state.user.email)+'"></label><label>Phone number<input name="phone" required value="'+esc(state.user.phone)+'"></label><button class="btn btn-primary" type="submit">Save changes</button></form></div>';
+  else if(state.accountTab==='Personal information') content='<div class="account-block"><h2>Personal information</h2><p>Keep your contact details current for bookings and orders.</p><form id="profile-form" class="form-grid"><label>Full name<input name="name" required value="'+esc(state.user.name)+'"></label><label>Email address<input name="email" type="email" required value="'+esc(state.user.email)+'"></label><label>Phone number<input name="phone" required value="'+esc(state.user.phone)+'"></label><button class="btn btn-primary" type="submit">Save changes</button></form>'+(state.user?.role!=='admin'?'<div class="account-danger-card"><h3>Delete Account</h3><p>Permanently deactivate and anonymize your account. Your audit record is retained for compliance.</p><form id="delete-my-account-form" class="form-grid" style="margin-top:10px"><label>Type <strong>DELETE</strong> to confirm<input name="confirmation" required placeholder="DELETE" autocomplete="off"></label><label>Reason (optional)<input name="reason" placeholder="Why are you leaving?"></label><button class="btn btn-danger btn-sm" type="submit">Permanently Delete Account</button></form></div>':'')+'</div>';
   else if(state.accountTab==='Saved addresses') content='<div class="account-block"><div class="account-heading"><h2>Saved addresses</h2>'+button('Add address '+icon('plus',17),'address-add','btn-outline')+'</div>'+state.addresses.map((a,i)=>'<div class="address-card"><div>'+icon('pin',20)+'<span><strong>'+esc(a.label)+'</strong><small>'+esc(a.text)+'</small></span></div><button data-action="address-delete" data-id="'+i+'">Remove</button></div>').join('')+'</div>';
   else if(state.accountTab==='My bookings') content='<div class="account-block"><h2>My bookings</h2><p>Home services and salon appointments, together.</p>'+(state.bookings.length?state.bookings.map(b=>{
     const rawStatus = String(b.status || '').toLowerCase();
@@ -3825,7 +3864,7 @@ async function loadAdminData(){
   const token = tokenStorage.get();
   const requestId = ++adminLoadSequence;
   try {
-    const [stats, users, drafts, logs, bookings, orders, catalogRes, servicesRes, productsRes, pushRes, telRes, govRes] = await Promise.allSettled([
+    const [stats, users, drafts, logs, bookings, orders, catalogRes, servicesRes, productsRes, pushRes, telRes, govRes, analyticsRes, deletedRes, bcHistRes, couponsRes, payoutsRes, inqRes, cmsRes] = await Promise.allSettled([
       apiGetAdminStats(),
       apiGetAdminUsers(),
       apiGetAdminDrafts(),
@@ -3837,7 +3876,14 @@ async function loadAdminData(){
       apiGetProducts(),
       apiGetAdminPushStats(),
       apiGetAdminTelemetrySummary(7),
-      apiGetAdminGovernance()
+      apiGetAdminGovernance(),
+      apiAdminGetAnalytics(state.adminAnalyticsDays || 30),
+      apiAdminGetDeletedUsers(),
+      apiAdminGetBroadcastHistory(),
+      apiAdminGetCoupons(),
+      apiAdminGetPayouts(),
+      apiAdminGetInquiries(''),
+      apiAdminGetCms()
     ]);
     if(requestId !== adminLoadSequence || token !== tokenStorage.get() || state.user?.role !== 'admin') return;
     if(stats.status === 'fulfilled') state.adminStats = stats.value;
@@ -3863,6 +3909,13 @@ async function loadAdminData(){
     if(pushRes.status === 'fulfilled') state.adminPushStats = pushRes.value;
     if(telRes.status === 'fulfilled') state.adminTelemetry = telRes.value;
     if(govRes.status === 'fulfilled') state.adminGovernance = govRes.value;
+    if(analyticsRes.status === 'fulfilled') state.adminAnalytics = analyticsRes.value;
+    if(deletedRes.status === 'fulfilled') state.adminDeletedUsers = deletedRes.value;
+    if(bcHistRes.status === 'fulfilled') state.adminBroadcastHistory = bcHistRes.value;
+    if(couponsRes.status === 'fulfilled') state.adminCoupons = couponsRes.value;
+    if(payoutsRes.status === 'fulfilled') state.adminPayouts = payoutsRes.value;
+    if(inqRes.status === 'fulfilled') state.adminInquiries = inqRes.value;
+    if(cmsRes.status === 'fulfilled') state.adminCms = cmsRes.value;
     const coreFailed = [stats, users, drafts, logs, bookings, orders].some(r => r.status === 'rejected');
     state.adminDataError = coreFailed ? 'Some information could not be loaded. Retry to refresh the dashboard.' : '';
     state.adminDataLoaded = true;
@@ -3891,6 +3944,7 @@ function adminPage(){
 
   const pendingCount = (state.adminDrafts || []).filter(d => d.status === 'PENDING').length;
   const errCount = Number(state.adminTelemetry?.error_count || 0);
+  const openInqCount = Number(state.adminInquiries?.counts?.open || 0);
   const navBtn = (id, ic, label, badgeHtml = '') =>
     '<button class="admin-nav-item '+(tab===id?'active':'')+'" data-action="admin-tab" data-id="'+id+'">' +
       icon(ic, 16) + '<span>'+label+'</span>' + badgeHtml +
@@ -3898,13 +3952,18 @@ function adminPage(){
 
   const mobileOpts = [
     ['overview','Overview'],
+    ['analytics','Analytics'],
     ['diagnostics','Diagnostics'+(errCount>0?' ('+errCount+')':'')],
-    ['broadcast','Broadcast Push'],
+    ['broadcast','Broadcast Studio'],
     ['moderation','Partner applications'+(pendingCount>0?' ('+pendingCount+')':'')],
     ['catalog','Catalog moderation'],
-    ['users','Users & accounts'],
+    ['coupons','Coupons'],
+    ['payouts','Payouts & Escrow'],
+    ['users','Users & Deleted Audit'],
     ['bookings','Bookings'],
     ['orders','Orders'],
+    ['support','Support Inbox'+(openInqCount>0?' ('+openInqCount+')':'')],
+    ['cms','Site CMS'],
     ['audit-logs','Audit log'],
     ['rights','Rights & Guardrails']
   ];
@@ -3918,16 +3977,21 @@ function adminPage(){
     '<label class="dash-mobile-nav">Admin section<select id="admin-mobile-nav">'+mobileOpts.map(([value,label])=>'<option value="'+value+'" '+(tab===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>' +
     '<div class="admin-nav-group">Command</div>' +
     navBtn('overview', 'grid', 'Overview') +
+    navBtn('analytics', 'spark', 'Analytics') +
     navBtn('diagnostics', 'shield', 'Diagnostics', errCount > 0 ? '<span class="admin-nav-badge">'+errCount+'</span>' : '') +
-    navBtn('broadcast', 'spark', 'Broadcast') +
-    '<div class="admin-nav-group">Moderation &amp; Catalog</div>' +
+    navBtn('broadcast', 'bell', 'Broadcast Studio') +
+    '<div class="admin-nav-group">Moderation &amp; Growth</div>' +
     navBtn('moderation', 'shield', 'Applications', pendingCount > 0 ? '<span class="admin-nav-badge">'+pendingCount+'</span>' : '') +
     navBtn('catalog', 'truck', 'Catalog') +
+    navBtn('coupons', 'spark', 'Coupons') +
+    navBtn('payouts', 'calendar', 'Payouts &amp; Escrow') +
     '<div class="admin-nav-group">Operations</div>' +
-    navBtn('users', 'user', 'Users &amp; accounts') +
+    navBtn('users', 'user', 'Users &amp; Audit') +
     navBtn('bookings', 'calendar', 'Bookings') +
     navBtn('orders', 'bag', 'Orders') +
+    navBtn('support', 'bell', 'Support Inbox', openInqCount > 0 ? '<span class="admin-nav-badge">'+openInqCount+'</span>' : '') +
     '<div class="admin-nav-group">Governance</div>' +
+    navBtn('cms', 'grid', 'Site CMS') +
     navBtn('audit-logs', 'clock', 'Audit log') +
     navBtn('rights', 'shield', 'Rights &amp; Guardrails') +
     '<div style="margin-top:auto;padding-top:20px;border-top:1px solid rgba(255,255,255,0.1)">' +
@@ -4004,9 +4068,11 @@ function adminPage(){
       '</tbody></table></div>' : '<div style="padding:40px;text-align:center;color:var(--muted)"><p>No partner applications in "'+filter+'" status.</p></div>') +
     '</div>';
   } else if(tab === 'users'){
+    const subTab = state.adminUserSubtab || 'active';
     const q = (state.adminUserSearch || '').toLowerCase().trim();
     const filter = state.adminUserFilter || 'ALL';
     const allUsers = state.adminUsers || [];
+    const deletedData = state.adminDeletedUsers || { summary: { total_deleted: 0, self_deleted: 0, admin_deleted: 0 }, items: [] };
     let users = allUsers;
     if(filter !== 'ALL') users = users.filter(u => (u.role || '').toLowerCase() === filter.toLowerCase());
     if(q) users = users.filter(u => (u.name||'').toLowerCase().includes(q) || (u.email||'').toLowerCase().includes(q));
@@ -4014,32 +4080,48 @@ function adminPage(){
     mainContent = '<div class="admin-panel">' +
       '<div class="admin-panel-head">' +
         '<div>' +
-          '<h2>Users &amp; Role Management</h2>' +
-          '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">Manage customer and partner roles. Admin accounts are strictly protected from dashboard modification or privilege escalation.</p>' +
+          '<h2>Users &amp; Deleted Accounts Audit</h2>' +
+          '<p style="color:var(--muted);font-size:12px;margin:4px 0 0">Manage active accounts, export CSV reports, or inspect self-deleted and admin-removed users.</p>' +
         '</div>' +
         '<div class="admin-actions">' +
-          ['ALL','CUSTOMER','PROFESSIONAL','SALON_OWNER','SELLER','ADMIN'].map(f => {
-            const cnt = f === 'ALL' ? allUsers.length : allUsers.filter(u => (u.role||'').toUpperCase() === f).length;
-            return '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-user-filter" data-id="'+f+'">'+f.replace('_',' ')+' ('+cnt+')</button>';
-          }).join('') +
+          '<button class="btn btn-sm '+(subTab==='active'?'btn-primary':'btn-outline')+'" data-action="admin-user-subtab" data-id="active">Active Users ('+allUsers.length+')</button>' +
+          '<button class="btn btn-sm '+(subTab==='deleted'?'btn-primary':'btn-outline')+'" data-action="admin-user-subtab" data-id="deleted">Deleted Users ('+(deletedData.summary?.total_deleted||0)+')</button>' +
+          '<button class="btn btn-sm btn-outline" data-action="admin-export-users" data-id="'+subTab+'">Export CSV</button>' +
         '</div>' +
       '</div>' +
-      '<div class="admin-filter-bar">' +
-        '<input id="admin-user-search" data-dashboard-search="tbody tr" value="'+esc(state.adminUserSearch || '')+'" placeholder="Search by name or email..." autocomplete="off">' +
-        '<span style="font-size:11px;color:var(--muted);margin-left:auto">Displaying '+users.length+' accounts</span>' +
-      '</div>' +
-      (users.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Name &amp; Contact</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
-        users.map(u => {
-          const isProtectedAdmin = String(u.role || '').toLowerCase() === 'admin';
-          const roleCell = isProtectedAdmin
-            ? '<span class="badge badge-protected">Protected Admin</span>'
-            : '<select class="admin-role-select" data-user-id="'+u.id+'"><option value="customer" '+(u.role==='customer'?'selected':'')+'>Customer</option><option value="professional" '+(u.role==='professional'?'selected':'')+'>Professional</option><option value="salon_owner" '+(u.role==='salon_owner'?'selected':'')+'>Salon Owner</option><option value="seller" '+(u.role==='seller'?'selected':'')+'>Product Seller</option></select>';
-          const actionCell = isProtectedAdmin
-            ? '<small style="color:var(--muted)">'+(u.id===state.user.id?'Your account (protected)':'Server-managed admin')+'</small>'
-            : '<button class="btn btn-sm '+(u.is_active?'btn-danger':'btn-success')+'" data-action="admin-toggle-user" data-id="'+u.id+'">'+(u.is_active?'Suspend Account':'Reactivate')+'</button>';
-          return '<tr><td>#'+u.id+'</td><td><strong>'+esc(u.name)+'</strong>'+(u.id===state.user.id?' <span class="badge badge-info">(You)</span>':'')+'<br><small>'+esc(u.email)+' · '+esc(u.phone||'N/A')+'</small></td><td>'+roleCell+'</td><td><span class="badge '+(u.is_active?'badge-active':'badge-suspended')+'">'+(u.is_active?'Active':'Suspended')+'</span></td><td>'+actionCell+'</td></tr>';
-        }).join('') +
-      '</tbody></table></div>' : '<div style="padding:40px;text-align:center;color:var(--muted)"><p>No user accounts found matching query.</p></div>') +
+      (subTab === 'deleted'
+        ? '<div class="admin-kpi-grid">' +
+            '<div class="admin-kpi-card"><span>TOTAL DELETED</span><strong>'+(deletedData.summary?.total_deleted||0)+'</strong><small>Immutable audit records</small></div>' +
+            '<div class="admin-kpi-card"><span>SELF DELETED</span><strong>'+(deletedData.summary?.self_deleted||0)+'</strong><small>From user profile</small></div>' +
+            '<div class="admin-kpi-card"><span>ADMIN REMOVED</span><strong>'+(deletedData.summary?.admin_deleted||0)+'</strong><small>From Command Centre</small></div>' +
+          '</div>' +
+          ((deletedData.items||[]).length
+            ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Original ID</th><th>User</th><th>Role</th><th>Deleted By</th><th>Source Panel</th><th>Reason</th><th>Deleted At</th></tr></thead><tbody>' +
+              deletedData.items.map(d => '<tr><td>#'+d.original_user_id+'</td><td><strong>'+esc(d.full_name)+'</strong><br><small>'+esc(d.email)+(d.phone?' · '+esc(d.phone):'')+'</small></td><td><span class="badge badge-info">'+esc(d.role)+'</span></td><td>'+esc(d.deleted_by)+'</td><td>'+esc(d.source_panel)+'</td><td><small>'+esc(d.reason||'—')+'</small></td><td><small>'+esc(d.deleted_at?new Date(d.deleted_at).toLocaleString():'—')+'</small></td></tr>').join('') +
+              '</tbody></table></div>'
+            : '<p style="color:var(--muted);padding:20px">No deleted user audit records yet.</p>')
+        : '<div class="admin-subtabs">' +
+            ['ALL','CUSTOMER','PROFESSIONAL','SALON_OWNER','SELLER','ADMIN'].map(f => {
+              const cnt = f === 'ALL' ? allUsers.length : allUsers.filter(u => (u.role||'').toUpperCase() === f).length;
+              return '<button class="btn btn-sm '+(filter===f?'btn-primary':'btn-outline')+'" data-action="admin-user-filter" data-id="'+f+'">'+f.replace('_',' ')+' ('+cnt+')</button>';
+            }).join('') +
+          '</div>' +
+          '<div class="admin-filter-bar">' +
+            '<input id="admin-user-search" data-dashboard-search="tbody tr" value="'+esc(state.adminUserSearch || '')+'" placeholder="Search by name or email..." autocomplete="off">' +
+            '<span style="font-size:11px;color:var(--muted);margin-left:auto">Displaying '+users.length+' accounts</span>' +
+          '</div>' +
+          (users.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Name &amp; Contact</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+            users.map(u => {
+              const isProtectedAdmin = String(u.role || '').toLowerCase() === 'admin';
+              const roleCell = isProtectedAdmin
+                ? '<span class="badge badge-protected">Protected Admin</span>'
+                : '<select class="admin-role-select" data-user-id="'+u.id+'"><option value="customer" '+(u.role==='customer'?'selected':'')+'>Customer</option><option value="professional" '+(u.role==='professional'?'selected':'')+'>Professional</option><option value="salon_owner" '+(u.role==='salon_owner'?'selected':'')+'>Salon Owner</option><option value="seller" '+(u.role==='seller'?'selected':'')+'>Product Seller</option></select>';
+              const actionCell = isProtectedAdmin
+                ? '<small style="color:var(--muted)">'+(u.id===state.user.id?'Your account (protected)':'Server-managed admin')+'</small>'
+                : '<div class="admin-actions"><button class="btn btn-sm '+(u.is_active?'btn-outline':'btn-success')+'" data-action="admin-toggle-user" data-id="'+u.id+'">'+(u.is_active?'Suspend':'Reactivate')+'</button><button class="btn btn-sm btn-danger" data-action="admin-delete-user" data-id="'+u.id+'">Delete</button></div>';
+              return '<tr><td>#'+u.id+'</td><td><strong>'+esc(u.name)+'</strong>'+(u.id===state.user.id?' <span class="badge badge-info">(You)</span>':'')+'<br><small>'+esc(u.email)+' · '+esc(u.phone||'N/A')+'</small></td><td>'+roleCell+'</td><td><span class="badge '+(u.is_active?'badge-active':'badge-suspended')+'">'+(u.is_active?'Active':'Suspended')+'</span></td><td>'+actionCell+'</td></tr>';
+            }).join('') +
+          '</tbody></table></div>' : '<div style="padding:40px;text-align:center;color:var(--muted)"><p>No user accounts found matching query.</p></div>')) +
     '</div>';
   } else if(tab === 'bookings'){
     const filter = state.adminBookingFilter || 'ALL';
@@ -4116,18 +4198,140 @@ function adminPage(){
     '</div>';
   } else if(tab === 'broadcast'){
     const ps = state.adminPushStats || { active_users: 0, registered_devices: 0, signed_in_devices: 0, guest_devices: 0 };
+    const hist = state.adminBroadcastHistory || [];
+    const activeUsers = (state.adminUsers || []).filter(u => u.is_active);
+    const bcMode = state.adminBcMode || 'segment';
     mainContent = '<div class="admin-panel">' +
-      '<div class="admin-panel-head"><div><h2>Broadcast Push Notification</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Delivers both an in-app Notifications Center entry and a Firebase FCM lock-screen alert.</p></div></div>' +
+      '<div class="admin-panel-head"><div><h2>3-Step Multi-Channel Broadcast Studio</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Choose audience or hand-pick recipients, toggle Push / In-App / Email channels, preview live, and track campaign history.</p></div></div>' +
       '<div class="admin-kpi-grid">' +
-        '<div class="admin-kpi-card"><span>ACTIVE USERS</span><strong>'+ps.active_users+'</strong><small>Eligible in-app recipients</small></div>' +
+        '<div class="admin-kpi-card"><span>ACTIVE USERS</span><strong>'+ps.active_users+'</strong><small>Eligible in-app &amp; email</small></div>' +
         '<div class="admin-kpi-card"><span>PUSH-READY PHONES</span><strong>'+ps.registered_devices+'</strong><small>'+ps.signed_in_devices+' signed in · '+ps.guest_devices+' guest</small></div>' +
+        '<div class="admin-kpi-card"><span>CAMPAIGNS SENT</span><strong>'+hist.length+'</strong><small>Logged permanently</small></div>' +
       '</div>' +
-      '<form id="admin-broadcast-form" class="admin-bc-form">' +
-        '<label>Target Audience<select name="target" id="admin-bc-target"><option value="all">All App Users (including Guests)</option><option value="customers">Customers Only</option><option value="partners">Partners Only (Pros / Salons / Sellers)</option><option value="email">Single Email Address</option></select></label>' +
-        '<label id="admin-bc-email-wrap" hidden>Recipient Email<input name="target_email" type="email" placeholder="user@example.com"></label>' +
-        '<label>Notification Title<input name="title" required maxlength="120" placeholder="e.g. Weekend Glow Offer"></label>' +
-        '<label>Message Body<textarea name="body" required maxlength="400" rows="3" placeholder="e.g. Use GLAM10 for 10% off at-home facials today."></textarea></label>' +
-        '<div><button class="btn btn-primary" type="submit">Send Notification Now</button></div>' +
+      '<div class="admin-bc-grid">' +
+        '<form id="admin-broadcast-form" class="admin-bc-form">' +
+          '<div class="admin-subtabs">' +
+            '<button type="button" class="btn btn-sm '+(bcMode==='segment'?'btn-primary':'btn-outline')+'" data-action="admin-bc-mode" data-id="segment">1A. Audience Segment</button>' +
+            '<button type="button" class="btn btn-sm '+(bcMode==='selected'?'btn-primary':'btn-outline')+'" data-action="admin-bc-mode" data-id="selected">1B. Manual Select Users</button>' +
+          '</div>' +
+          (bcMode === 'selected'
+            ? '<input type="hidden" name="target" value="selected"><div class="admin-bc-checklist">' +
+                activeUsers.map(u => '<label class="admin-bc-checkrow"><input type="checkbox" name="recipient_ids" value="'+u.id+'"> <strong>'+esc(u.name)+'</strong> <small style="color:var(--muted)">'+esc(u.email)+' · '+esc(u.role)+'</small></label>').join('') +
+              '</div>'
+            : '<label>Target Audience<select name="target" id="admin-bc-target"><option value="all">All App Users (including Guests)</option><option value="customers">Customers Only</option><option value="partners">All Partners</option><option value="professionals">Specialists Only</option><option value="salon_owners">Salon Owners Only</option><option value="sellers">Product Sellers Only</option><option value="guests">Guest Devices Only</option><option value="email">Single Email Address</option></select></label>' +
+              '<label id="admin-bc-email-wrap" hidden>Recipient Email<input name="target_email" type="email" placeholder="user@example.com"></label>') +
+          '<div><strong style="font-size:12px">2. Delivery Channels</strong><div class="admin-channel-row">' +
+            '<label><input type="checkbox" name="channels" value="push" checked> Push (FCM)</label>' +
+            '<label><input type="checkbox" name="channels" value="in_app" checked> In-App Bell</label>' +
+            '<label><input type="checkbox" name="channels" value="email"> Branded Email</label>' +
+          '</div></div>' +
+          '<label>3. Subject / Title<input name="title" id="bc-title-input" required maxlength="120" placeholder="e.g. Weekend Glow Offer"></label>' +
+          '<label>Message Body <small style="color:var(--muted)">(supports {name} for Email)</small><textarea name="body" id="bc-body-input" required maxlength="1200" rows="4" placeholder="e.g. Hi {name}, use GLAM10 for 10% off facials today."></textarea></label>' +
+          '<label>CTA Button Label (Email, optional)<input name="cta_label" placeholder="Open GlamGo"></label>' +
+          '<div><button class="btn btn-primary" type="submit">Send Campaign Now</button></div>' +
+        '</form>' +
+        '<div class="admin-bc-preview">' +
+          '<span class="dash-kicker">LIVE PREVIEW</span>' +
+          '<div class="admin-bc-push-mock">' +
+            '<div class="admin-bc-push-head"><span>✦ GLAMGO · PUSH</span><span>NOW</span></div>' +
+            '<strong id="bc-prev-push-title">Weekend Glow Offer</strong>' +
+            '<p id="bc-prev-push-body">Your lock-screen push notification preview updates as you type.</p>' +
+          '</div>' +
+          '<div class="admin-bc-preview-card"><span class="dash-kicker" style="font-size:9px">BRANDED EMAIL PREVIEW</span><strong id="bc-prev-title" style="display:block;margin-top:4px">Weekend Glow Offer</strong><p id="bc-prev-body" style="font-size:12.5px;color:var(--muted);margin:6px 0 0">Your email message preview updates as you type.</p></div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="margin-top:22px"><h3>Recent Campaign History</h3>' +
+        (hist.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Title</th><th>Target</th><th>Channels</th><th>Recipients</th><th>Push</th><th>In-App</th><th>Email</th><th>Date</th></tr></thead><tbody>' +
+          hist.map(h => '<tr><td><strong>'+esc(h.title)+'</strong></td><td>'+esc(h.target)+'</td><td>'+esc((h.channels||[]).join(', '))+'</td><td>'+h.recipient_count+'</td><td>'+h.push_sent+' ok / '+h.push_failed+' fail</td><td>'+h.in_app_sent+'</td><td>'+h.email_sent+' ok / '+h.email_failed+' fail</td><td><small>'+esc(h.created_at?new Date(h.created_at).toLocaleString():'')+'</small></td></tr>').join('') +
+        '</tbody></table></div>' : '<p style="color:var(--muted)">No campaigns sent yet.</p>') +
+      '</div>' +
+    '</div>';
+  } else if(tab === 'analytics'){
+    const an = state.adminAnalytics || { days: 30, kpis: {}, daily: [], role_breakdown: [], category_breakdown: [], city_breakdown: [] };
+    const k = an.kpis || {};
+    const daily = an.daily || [];
+    const maxAct = Math.max(1, ...daily.map(d => (d.signups||0) + (d.bookings||0) + (d.orders||0)));
+    const maxRev = Math.max(1, ...daily.map(d => Number(d.revenue||0)));
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Growth &amp; Platform Analytics</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Daily sign-ups, bookings, orders, revenue, categories, and top cities.</p></div>' +
+        '<div class="admin-actions">' + [7,14,30,90].map(d => '<button class="btn btn-sm '+(Number(an.days)===d?'btn-primary':'btn-outline')+'" data-action="admin-analytics-days" data-id="'+d+'">'+d+'D</button>').join('') + '</div>' +
+      '</div>' +
+      '<div class="admin-kpi-grid">' +
+        '<div class="admin-kpi-card"><span>SIGN-UPS ('+an.days+'D)</span><strong>'+(k.signups_window||0)+'</strong><small>'+(k.active_users||0)+' active total</small></div>' +
+        '<div class="admin-kpi-card"><span>BOOKINGS ('+an.days+'D)</span><strong>'+(k.bookings_window||0)+'</strong><small>Home &amp; salon</small></div>' +
+        '<div class="admin-kpi-card"><span>ORDERS ('+an.days+'D)</span><strong>'+(k.orders_window||0)+'</strong><small>Beauty store</small></div>' +
+        '<div class="admin-kpi-card"><span>REVENUE ('+an.days+'D)</span><strong>'+money(k.revenue_window||0)+'</strong><small>'+(k.open_inquiries||0)+' open tickets</small></div>' +
+      '</div>' +
+      '<div class="dash-overview-grid">' +
+        '<section class="admin-panel" style="margin:0"><h3>Daily Activity (Signups + Bookings + Orders)</h3><div class="admin-chart-bars">' +
+          daily.slice(-21).map(d => { const tot=(d.signups||0)+(d.bookings||0)+(d.orders||0); const pct=Math.max(4,Math.round((tot/maxAct)*100)); return '<div class="admin-chart-col" title="'+esc(d.date)+': '+tot+'"><div class="admin-chart-bar" style="height:'+pct+'%"></div><span>'+esc((d.date||'').slice(5))+'</span></div>'; }).join('') +
+        '</div></section>' +
+        '<section class="admin-panel" style="margin:0"><h3>Daily Revenue (₹)</h3><div class="admin-chart-bars">' +
+          daily.slice(-21).map(d => { const pct=Math.max(4,Math.round((Number(d.revenue||0)/maxRev)*100)); return '<div class="admin-chart-col" title="'+esc(d.date)+': '+money(d.revenue||0)+'"><div class="admin-chart-bar rev" style="height:'+pct+'%"></div><span>'+esc((d.date||'').slice(5))+'</span></div>'; }).join('') +
+        '</div></section>' +
+      '</div>' +
+      '<div class="dash-overview-grid" style="margin-top:14px">' +
+        '<section class="admin-panel" style="margin:0"><h3>Role Breakdown</h3>' + (an.role_breakdown||[]).map(x => '<div class="admin-funnel-row"><span>'+esc(x.label)+'</span><strong>'+x.count+'</strong></div>').join('') + '</section>' +
+        '<section class="admin-panel" style="margin:0"><h3>Top Categories &amp; Cities</h3>' + (an.category_breakdown||[]).map(x => '<div class="admin-funnel-row"><span>'+esc(x.label)+'</span><strong>'+x.count+'</strong></div>').join('') + '<hr style="border:0;border-top:1px solid var(--border);margin:10px 0">' + (an.city_breakdown||[]).map(x => '<div class="admin-funnel-row"><span>'+esc(x.label)+'</span><strong>'+x.count+'</strong></div>').join('') + '</section>' +
+      '</div>' +
+    '</div>';
+  } else if(tab === 'coupons'){
+    const list = state.adminCoupons || [];
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Promo Coupons</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Create, pause, and track promo codes across checkout.</p></div></div>' +
+      '<form id="admin-coupon-form" class="form-grid" style="margin-bottom:18px">' +
+        '<label>Code<input name="code" required placeholder="e.g. GLOW20" style="text-transform:uppercase"></label>' +
+        '<label>Discount %<input name="discount_percent" type="number" min="1" max="90" required value="10"></label>' +
+        '<label>Max Discount (₹)<input name="max_discount" type="number" min="0" required value="300"></label>' +
+        '<label>Min Order (₹)<input name="min_order_amount" type="number" min="0" value="0"></label>' +
+        '<label>Description<input name="description" placeholder="Weekend offer"></label>' +
+        '<button class="btn btn-primary btn-sm" type="submit">Create Coupon</button>' +
+      '</form>' +
+      (list.length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Code</th><th>Discount</th><th>Limits</th><th>Usage</th><th>Status</th><th>Action</th></tr></thead><tbody>' +
+        list.map(c => '<tr><td><strong>'+esc(c.code)+'</strong><br><small>'+esc(c.description||'—')+'</small></td><td>'+c.discount_percent+'%</td><td>Max '+money(c.max_discount)+' · Min '+money(c.min_order_amount)+'</td><td>'+c.usage_count+' orders</td><td><span class="badge '+(c.is_active?'badge-active':'badge-suspended')+'">'+(c.is_active?'Active':'Paused')+'</span></td><td><div class="admin-actions"><button class="btn btn-outline btn-sm" data-action="admin-coupon-toggle" data-id="'+c.id+'" data-active="'+(c.is_active?'1':'0')+'">'+(c.is_active?'Pause':'Activate')+'</button><button class="btn btn-danger btn-sm" data-action="admin-coupon-delete" data-id="'+c.id+'">Delete</button></div></td></tr>').join('') +
+      '</tbody></table></div>' : '<p style="color:var(--muted)">No coupons created yet.</p>') +
+    '</div>';
+  } else if(tab === 'payouts'){
+    const pd = state.adminPayouts || { summary: {}, items: [] };
+    const s = pd.summary || {};
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Partner Escrow &amp; Payouts</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Mature eligible escrow batches and record verified bank/UTR settlement references.</p></div><button class="btn btn-primary btn-sm" data-action="admin-payout-mature">Run Maturity Check</button></div>' +
+      '<div class="admin-kpi-grid">' +
+        '<div class="admin-kpi-card"><span>HELD IN ESCROW</span><strong>'+money(s.held_total||0)+'</strong><small>'+(s.held_count||0)+' batches</small></div>' +
+        '<div class="admin-kpi-card"><span>MATURED (READY)</span><strong>'+money(s.matured_total||0)+'</strong><small>'+(s.matured_count||0)+' batches</small></div>' +
+        '<div class="admin-kpi-card"><span>DISBURSED</span><strong>'+money(s.disbursed_total||0)+'</strong><small>'+(s.disbursed_count||0)+' settled</small></div>' +
+        '<div class="admin-kpi-card"><span>CLAWBACKS</span><strong>'+money(s.clawback_total||0)+'</strong><small>Refunded/cancelled</small></div>' +
+      '</div>' +
+      ((pd.items||[]).length ? '<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Suborder</th><th>Seller</th><th>Gross</th><th>Fee</th><th>Net Payout</th><th>Status</th><th>UTR / Action</th></tr></thead><tbody>' +
+        pd.items.map(it => {
+          const canPay = it.status === 'MATURED' || (it.status === 'HELD_IN_ESCROW' && it.suborder_status === 'DELIVERED');
+          return '<tr><td><strong>'+esc(it.suborder_id)+'</strong><br><small>Order '+esc(it.order_id)+'</small></td><td><strong>'+esc(it.seller_name)+'</strong><br><small>'+esc(it.seller_email)+'</small></td><td>'+money(it.gross_amount)+'</td><td>'+money(it.platform_fee)+'</td><td><strong>'+money(it.net_settlement)+'</strong></td><td><span class="badge '+adminBadgeClass(it.status)+'">'+esc(it.status)+'</span></td><td>'+(it.payout_reference ? '<code>'+esc(it.payout_reference)+'</code>' : canPay ? '<button class="btn btn-success btn-sm" data-action="admin-payout-disburse" data-id="'+it.id+'">Mark Disbursed</button>' : '<small style="color:var(--muted)">Pending</small>')+'</td></tr>';
+        }).join('') +
+      '</tbody></table></div>' : '<p style="color:var(--muted)">No escrow payout batches yet.</p>') +
+    '</div>';
+  } else if(tab === 'support'){
+    const inq = state.adminInquiries || { counts: { all: 0, open: 0, in_progress: 0, resolved: 0 }, items: [] };
+    const f = state.adminInquiryFilter || 'all';
+    const items = f === 'all' ? (inq.items||[]) : (inq.items||[]).filter(x => x.status === f);
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Support Inquiries Inbox</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Reply to customer and partner tickets and send instant push/in-app updates.</p></div>' +
+        '<div class="admin-actions">' + ['all','open','in_progress','resolved'].map(st => '<button class="btn btn-sm '+(f===st?'btn-primary':'btn-outline')+'" data-action="admin-inquiry-filter" data-id="'+st+'">'+st.replace('_',' ').toUpperCase()+' ('+(inq.counts?.[st]||0)+')</button>').join('') + '</div>' +
+      '</div>' +
+      (items.length ? items.map(it => '<div class="inquiry-card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><strong>'+esc(it.subject)+'</strong> <span class="badge badge-info">'+esc(it.category)+'</span><br><small>'+esc(it.name)+' · '+esc(it.email)+(it.created_at?' · '+new Date(it.created_at).toLocaleString():'')+'</small></div><span class="badge '+adminBadgeClass(it.status==='resolved'?'approved':'pending')+'">'+esc(it.status)+'</span></div><p style="margin:8px 0 0;font-size:13px">'+esc(it.message)+'</p><textarea id="inq-reply-'+it.id+'" rows="2" placeholder="Write a reply to the user...">'+esc(it.admin_reply||'')+'</textarea><div class="admin-actions" style="margin-top:8px"><button class="btn btn-outline btn-sm" data-action="admin-inquiry-save" data-id="'+it.id+'" data-status="in_progress">Save &amp; In Progress</button><button class="btn btn-success btn-sm" data-action="admin-inquiry-save" data-id="'+it.id+'" data-status="resolved">Reply &amp; Resolve</button></div></div>').join('') : '<p style="color:var(--muted)">No inquiries in this view.</p>') +
+    '</div>';
+  } else if(tab === 'cms'){
+    const cms = state.adminCms || { announcement_enabled: 'false', announcement_text: '', featured_coupon: 'GLAM10', support_hours: 'Daily, 8:00 AM – 9:00 PM IST', support_phone: '+91 63608 49512', support_email: 'care@glamgo.in', maintenance_notice: '' };
+    mainContent = '<div class="admin-panel">' +
+      '<div class="admin-panel-head"><div><h2>Site CMS &amp; Live Banners</h2><p style="color:var(--muted);font-size:12px;margin:4px 0 0">Update storefront announcement banners, promo highlights, and support details live without redeploying.</p></div></div>' +
+      '<form id="admin-cms-form" class="form-grid">' +
+        '<label>Announcement Banner<select name="announcement_enabled"><option value="false" '+(cms.announcement_enabled!=='true'?'selected':'')+'>Hidden</option><option value="true" '+(cms.announcement_enabled==='true'?'selected':'')+'>Visible</option></select></label>' +
+        '<label>Featured Promo Code<input name="featured_coupon" value="'+esc(cms.featured_coupon||'GLAM10')+'" placeholder="GLAM10"></label>' +
+        '<label style="grid-column:1/-1">Announcement Text<input name="announcement_text" value="'+esc(cms.announcement_text||'')+'" placeholder="e.g. Festive Week: Flat 10% off at-home facials in Bengaluru"></label>' +
+        '<label>Support Hours<input name="support_hours" value="'+esc(cms.support_hours||'')+'"></label>' +
+        '<label>Support Phone<input name="support_phone" value="'+esc(cms.support_phone||'')+'"></label>' +
+        '<label>Support Email<input name="support_email" value="'+esc(cms.support_email||'')+'"></label>' +
+        '<label style="grid-column:1/-1">Maintenance Notice (optional)<input name="maintenance_notice" value="'+esc(cms.maintenance_notice||'')+'"></label>' +
+        '<div><button class="btn btn-primary" type="submit">Publish CMS Settings</button></div>' +
       '</form>' +
     '</div>';
   } else if(tab === 'diagnostics'){
@@ -4191,12 +4395,17 @@ function adminPage(){
 
   const pageTitles = {
     overview: 'Marketplace overview',
+    analytics: 'Growth analytics',
     moderation: 'Partner applications',
-    users: 'Users & accounts',
+    users: 'Users & deleted audit',
     bookings: 'Bookings',
     orders: 'Orders',
     catalog: 'Catalog moderation',
-    broadcast: 'Broadcast push',
+    coupons: 'Promo coupons',
+    payouts: 'Payouts & escrow',
+    broadcast: 'Broadcast studio',
+    support: 'Support inbox',
+    cms: 'Site CMS',
     diagnostics: 'Diagnostics & health',
     'audit-logs': 'Audit log',
     rights: 'Rights & guardrails'
@@ -6987,6 +7196,99 @@ async function action(el){
     state.adminUserFilter = id;
     render();
   }
+  else if(a==='admin-user-subtab'){
+    state.adminUserSubtab = id;
+    render();
+  }
+  else if(a==='admin-bc-mode'){
+    state.adminBcMode = id;
+    render();
+  }
+  else if(a==='admin-analytics-days'){
+    state.adminAnalyticsDays = Number(id) || 30;
+    try { state.adminAnalytics = await apiAdminGetAnalytics(state.adminAnalyticsDays); } catch (err) { toast(err.message || 'Could not load analytics'); }
+    render();
+  }
+  else if(a==='admin-delete-user'){
+    const reason = prompt('Reason for permanently deleting/anonymizing this account (optional):', '');
+    if (reason === null) return;
+    if (!confirm('Permanently delete this user account? An immutable Deleted User Audit record will be kept.')) return;
+    try {
+      await apiAdminDeleteUser(Number(id), reason);
+      toast('User account removed and archived');
+      await loadAdminData();
+    } catch (err) {
+      toast('Failed to delete user: ' + (err.message || 'Error'));
+    }
+  }
+  else if(a==='admin-export-users'){
+    try {
+      const csvText = await apiAdminExportUsersCsv(id === 'deleted' ? 'deleted' : 'active');
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = id === 'deleted' ? 'glamgo-deleted-users.csv' : 'glamgo-users.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast('CSV exported');
+    } catch (err) {
+      toast('Export failed: ' + (err.message || 'Error'));
+    }
+  }
+  else if(a==='admin-coupon-toggle'){
+    const currentlyActive = el.dataset.active === '1';
+    try {
+      await apiAdminUpdateCoupon(Number(id), { is_active: !currentlyActive });
+      state.adminCoupons = await apiAdminGetCoupons();
+      toast(currentlyActive ? 'Coupon paused' : 'Coupon activated');
+      render();
+    } catch (err) { toast(err.message || 'Could not update coupon'); }
+  }
+  else if(a==='admin-coupon-delete'){
+    if (!confirm('Delete this coupon permanently?')) return;
+    try {
+      await apiAdminDeleteCoupon(Number(id));
+      state.adminCoupons = await apiAdminGetCoupons();
+      toast('Coupon deleted');
+      render();
+    } catch (err) { toast(err.message || 'Could not delete coupon'); }
+  }
+  else if(a==='admin-payout-mature'){
+    try {
+      const res = await apiAdminMaturePayouts();
+      state.adminPayouts = await apiAdminGetPayouts();
+      toast('Matured ' + (res.matured_count || 0) + ' eligible escrow batches');
+      render();
+    } catch (err) { toast(err.message || 'Maturity check failed'); }
+  }
+  else if(a==='admin-payout-disburse'){
+    const ref = prompt('Enter Bank / UTR payout reference:');
+    if (!ref || ref.trim().length < 3) { if (ref !== null) toast('Reference must be at least 3 characters'); return; }
+    try {
+      await apiAdminDisbursePayout(Number(id), ref.trim());
+      state.adminPayouts = await apiAdminGetPayouts();
+      toast('Payout marked disbursed');
+      render();
+    } catch (err) { toast(err.message || 'Disbursement failed'); }
+  }
+  else if(a==='admin-inquiry-filter'){
+    state.adminInquiryFilter = id;
+    render();
+  }
+  else if(a==='admin-inquiry-save'){
+    const nextStatus = el.dataset.status || 'in_progress';
+    const box = document.getElementById('inq-reply-' + id);
+    const admin_reply = box ? box.value.trim() : '';
+    try {
+      await apiAdminUpdateInquiry(Number(id), { status: nextStatus, admin_reply });
+      state.adminInquiries = await apiAdminGetInquiries('');
+      toast(nextStatus === 'resolved' ? 'Ticket resolved & user notified' : 'Ticket updated');
+      render();
+    } catch (err) { toast(err.message || 'Update failed'); }
+  }
   else if(a==='admin-approve-draft'){
     if(!confirm('Approve this partner application and update their role?')) return;
     try {
@@ -8093,16 +8395,100 @@ document.addEventListener('submit', async e => {
       toast(err.message || 'Failed to submit review');
     }
   }
+  else if(f.id === 'delete-my-account-form'){
+    const confirmation = String(d.get('confirmation') || '').trim();
+    const reason = String(d.get('reason') || '').trim();
+    if (confirmation.toUpperCase() !== 'DELETE') { toast('Type DELETE to confirm'); return; }
+    try {
+      await apiDeleteMyAccount({ confirmation, reason, source_panel: 'web_profile' });
+      tokenStorage.remove();
+      tokenStorage.removeRefresh();
+      state.signedIn = false;
+      state.user = null;
+      state.view = 'landing';
+      persist();
+      render();
+      toast('Your account has been deleted');
+    } catch (err) {
+      toast(err.message || 'Could not delete account');
+    }
+  }
+  else if(f.id === 'support-ticket-form'){
+    try {
+      const created = await apiSubmitSupportInquiry({
+        name: String(d.get('name') || '').trim(),
+        email: String(d.get('email') || '').trim(),
+        category: String(d.get('category') || 'general'),
+        subject: String(d.get('subject') || '').trim(),
+        message: String(d.get('message') || '').trim(),
+      });
+      if (state.signedIn) {
+        state.myTickets = [created, ...(state.myTickets || [])];
+      }
+      f.reset();
+      toast('Support ticket #' + created.id + ' submitted');
+      render();
+    } catch (err) {
+      toast(err.message || 'Could not submit ticket');
+    }
+  }
+  else if(f.id === 'admin-coupon-form'){
+    try {
+      await apiAdminCreateCoupon({
+        code: String(d.get('code') || '').trim().toUpperCase(),
+        discount_percent: Number(d.get('discount_percent') || 10),
+        max_discount: Number(d.get('max_discount') || 300),
+        min_order_amount: Number(d.get('min_order_amount') || 0),
+        description: String(d.get('description') || '').trim(),
+        is_active: true,
+      });
+      state.adminCoupons = await apiAdminGetCoupons();
+      f.reset();
+      toast('Coupon created');
+      render();
+    } catch (err) { toast(err.message || 'Coupon creation failed'); }
+  }
+  else if(f.id === 'admin-cms-form'){
+    try {
+      const updated = await apiAdminUpdateCms({
+        announcement_enabled: String(d.get('announcement_enabled') || 'false'),
+        announcement_text: String(d.get('announcement_text') || '').trim(),
+        featured_coupon: String(d.get('featured_coupon') || 'GLAM10').trim().toUpperCase(),
+        support_hours: String(d.get('support_hours') || '').trim(),
+        support_phone: String(d.get('support_phone') || '').trim(),
+        support_email: String(d.get('support_email') || '').trim(),
+        maintenance_notice: String(d.get('maintenance_notice') || '').trim(),
+      });
+      state.adminCms = updated;
+      state.siteCms = updated;
+      toast('Site CMS settings published live');
+      render();
+    } catch (err) { toast(err.message || 'Could not save CMS settings'); }
+  }
   else if(f.id === 'admin-broadcast-form'){
     const target = String(d.get('target') || 'all');
     const target_email = String(d.get('target_email') || '').trim();
     const title = String(d.get('title') || '').trim();
     const body = String(d.get('body') || '').trim();
+    const cta_label = String(d.get('cta_label') || '').trim();
+    const channels = d.getAll('channels').map(c => String(c));
+    const recipient_ids = d.getAll('recipient_ids').map(x => Number(x)).filter(n => Number.isFinite(n));
     if(!title || !body){ toast('Title and message are required'); return; }
+    if(!channels.length){ toast('Pick at least one channel'); return; }
     if(target === 'email' && !target_email.includes('@')){ toast('Enter a valid email address'); return; }
+    if(target === 'selected' && !recipient_ids.length){ toast('Check at least one recipient'); return; }
     try {
-      const res = await apiSendAdminBroadcast({ target, target_email: target==='email'?target_email:undefined, title, body, type:'system' });
-      toast('Sent to '+res.users_notified+' users · '+res.push_accepted+'/'+res.devices_targeted+' phones');
+      const res = await apiSendAdminBroadcast({
+        target,
+        target_email: target==='email'?target_email:undefined,
+        recipient_ids: target==='selected'?recipient_ids:undefined,
+        channels,
+        cta_label: cta_label || undefined,
+        title,
+        body,
+        type:'system'
+      });
+      toast('Sent: ' + res.users_notified + ' users · Push ' + res.push_accepted + ' · Email ' + (res.email_sent || 0));
       f.reset();
       await loadAdminData();
     } catch(err){
@@ -8159,6 +8545,22 @@ document.addEventListener('focusout', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.id === 'bc-title-input') {
+    const val = e.target.value.trim() || 'Weekend Glow Offer';
+    const p1 = document.getElementById('bc-prev-title');
+    const p2 = document.getElementById('bc-prev-push-title');
+    if (p1) p1.textContent = val;
+    if (p2) p2.textContent = val;
+    return;
+  }
+  if (e.target.id === 'bc-body-input') {
+    const val = e.target.value.trim() || 'Your message preview updates as you type.';
+    const p1 = document.getElementById('bc-prev-body');
+    const p2 = document.getElementById('bc-prev-push-body');
+    if (p1) p1.textContent = val;
+    if (p2) p2.textContent = val;
+    return;
+  }
   if (e.target.dataset.specField) {
     const form = ensureSpecialistRegForm();
     const parts = e.target.dataset.specField.split('.');
@@ -8784,17 +9186,19 @@ async function init() {
         state.user = { id: me.id, name: me.name, email: me.email, phone: me.phone, role: me.role };
         state.addresses = me.addresses || state.addresses;
         state.signedIn = true;
-        const [myB, myO, myN, myR, myRw] = await Promise.allSettled([
+        const [myB, myO, myN, myR, myRw, myTk] = await Promise.allSettled([
           apiGetMyBookings(),
           apiGetMyOrders(),
           apiGetNotifications(),
           apiGetMyReviews(),
-          apiGetMyRewards()
+          apiGetMyRewards(),
+          apiGetMySupportInquiries()
         ]);
         if(myB.status === 'fulfilled') state.bookings = myB.value;
         if(myO.status === 'fulfilled') state.orders = myO.value;
         if(myN.status === 'fulfilled') state.notifications = myN.value;
         if(myR.status === 'fulfilled') state.reviews = myR.value;
+        if(myTk.status === 'fulfilled' && Array.isArray(myTk.value)) state.myTickets = myTk.value;
         if(myRw.status === 'fulfilled' && myRw.value){
           state.walletCredits = Number(myRw.value.wallet_credits || 0);
           state.referralCode = myRw.value.referral_code || state.referralCode;
@@ -8818,6 +9222,12 @@ async function init() {
       if (canSafelyBackgroundRender()) render();
     };
 
+    apiGetPublicCms().then((cms) => {
+      if (cms) {
+        state.siteCms = cms;
+        if (canSafelyBackgroundRender()) render();
+      }
+    }).catch(() => {});
     await Promise.allSettled([loadCatalogFeeds(), hydrateSession()]);
     if (canSafelyBackgroundRender()) render();
   } catch (err) {
